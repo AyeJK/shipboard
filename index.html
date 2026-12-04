@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src https://cdn.jsdelivr.net; img-src 'self' data: https://vercel.com; connect-src 'self' https://api.vercel.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src https://cdn.jsdelivr.net; img-src 'self' data: https:; connect-src 'self' https://api.vercel.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
 <title>Shipboard</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
@@ -23,7 +23,7 @@
   body { display: flex; align-items: center; justify-content: center; user-select: none; }
   body.hide-cursor, body.hide-cursor * { cursor: none !important; }
 
-  /* Fixed 1920x480 canvas scaled to the real window size. */
+  /* A canvas sized to the window's shape (see layout()), scaled to fill it. */
   #stage {
     position: relative; width: 1920px; height: 480px; flex: none; overflow: hidden;
     font-family: Geist, "Segoe UI", system-ui, sans-serif; color: var(--text); -webkit-font-smoothing: antialiased;
@@ -31,11 +31,14 @@
   }
 
   /* ---------- feed ---------- */
-  #cards { position: absolute; inset: 16px; display: flex; gap: 14px; }
+  #cards {
+    position: absolute; inset: 16px; display: grid; gap: 14px;
+    grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr)); grid-template-rows: repeat(var(--rows, 1), minmax(0, 1fr));
+  }
 
   /* Each slot is a split-flap: a top and bottom half that flip when its card changes. */
   .slot {
-    position: relative; flex: 1 1 0; min-width: 0; height: 100%;
+    position: relative; min-width: 0; min-height: 0;
     perspective: 1800px; color: inherit; text-decoration: none;
   }
   .half { position: absolute; inset: 0; transform-origin: 50% 50%; backface-visibility: hidden; }
@@ -135,19 +138,21 @@
     font-variant-numeric: tabular-nums; margin-top: -6px;
   }
   .card.clock.ampm { gap: 6px; }
+  .card.clock .big.pair { font-size: 230px; letter-spacing: -8px; }
   .card.clock .ap { font-size: 150px; font-weight: 600; line-height: 1; letter-spacing: -4px; }
+  .card.clock .ap.day { font-size: 120px; }
   .card.clock .date { font-size: 32px; font-weight: 500; color: var(--muted); letter-spacing: 2px; margin-top: 14px; }
   .card.clock .cstatus { font-size: 22px; color: #6a6a6a; margin-top: 18px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
   .card.clock .cstatus.bad { color: var(--error); }
   .card.clock .cstatus .dot { background: currentColor; }
   #colon {
-    position: absolute; top: 0; bottom: 0; width: 14px; z-index: 3; pointer-events: none;
-    left: calc(16px + 2 * (100% - 32px - 56px) / 5 + 14px); opacity: 0; transition: opacity .6s;
+    position: absolute; top: var(--colon-top, 16px); height: var(--colon-h, 448px); width: 14px; z-index: 3; pointer-events: none;
+    left: var(--colon-x, 0px); opacity: 0; transition: opacity .6s;
   }
   #colon i { position: absolute; left: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--text); animation: blink 2s steps(1) infinite; }
   #colon i:first-child { top: calc(50% - 46px); }
   #colon i:last-child { top: calc(50% + 34px); }
-  body.clock-mode #colon { opacity: .8; }
+  body.clock-mode #colon:not(.none) { opacity: .8; }
   @keyframes blink { 50% { opacity: .15; } }
   .seg { display: inline-flex; margin-left: 6px; border: 1px solid #3a3a3a; border-radius: 8px; overflow: hidden; }
   .seg button { font: 500 16px Geist, system-ui, sans-serif; color: var(--muted); background: transparent; border: 0; padding: 4px 10px; cursor: pointer; }
@@ -157,13 +162,39 @@
   /* ---------- background settings ---------- */
   #theme {
     position: absolute; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
-    display: flex; align-items: center; gap: 28px; padding: 22px 28px; z-index: 20;
+    display: flex; flex-direction: column; gap: 18px; padding: 18px 26px 22px; z-index: 20;
+    box-sizing: border-box; max-width: calc(100% - 32px); max-height: calc(100% - 32px);
     background: rgba(18,18,18,.92); border: 1px solid #333; border-radius: 18px;
     box-shadow: 0 20px 60px rgba(0,0,0,.6); backdrop-filter: blur(12px);
     transition: opacity .2s, transform .2s;
   }
   #theme.open { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
-  #theme h2 { margin: 0; font-size: 22px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  #theme .tabs { display: flex; align-items: center; gap: 6px; }
+  #theme .tabs button[data-pane] {
+    font: 600 20px Geist, system-ui, sans-serif; color: var(--muted); background: transparent;
+    border: 0; padding: 7px 14px; border-radius: 9px; cursor: pointer;
+  }
+  #theme .tabs button.on { background: #2a2a2a; color: var(--text); }
+  #theme .tabs #themeClose { margin-left: auto; }
+  #theme .pane { display: none; align-items: center; gap: 28px; flex-wrap: wrap; min-height: 0; }
+  #theme .pane.on { display: flex; }
+  #theme input[type=text], #theme select {
+    font: 500 18px Geist, system-ui, sans-serif; color: var(--text); background: #000;
+    border: 1px solid #3a3a3a; border-radius: 8px; padding: 7px 10px; outline: none; min-width: 0;
+  }
+  #theme input[type=text]:focus, #theme select:focus { border-color: #888; }
+  #theme .btn { font: 600 18px Geist, system-ui, sans-serif; padding: 9px 16px; border-radius: 9px; border: 1px solid #3a3a3a; background: #1f1f1f; color: var(--text); cursor: pointer; }
+  #theme .field { display: flex; align-items: center; gap: 12px; font-size: 20px; color: var(--muted); }
+  #theme .muted { font-size: 18px; color: var(--muted); }
+  #projList { display: flex; flex-direction: column; gap: 8px; max-height: 300px; max-width: 100%; overflow: auto; padding-right: 6px; }
+  .prow { display: flex; align-items: center; gap: 12px; }
+  .prow .picon { width: 40px; height: 40px; border-radius: 10px; background: #161616; border: 1px solid #2a2a2a; display: grid; place-items: center; overflow: hidden; flex: none; font-weight: 600; font-size: 17px; }
+  .prow .picon img { width: 28px; height: 28px; object-fit: contain; }
+  .prow [data-k=name] { width: 210px; flex: none; }
+  .prow [data-k=url] { width: 250px; flex: none; }
+  .prow input[type=color] { width: 40px; height: 36px; padding: 0; border: 1px solid #3a3a3a; border-radius: 8px; background: #000; cursor: pointer; }
+  .prow .tog { font-size: 18px; }
+  .prow [data-k=reset] { font: 500 18px Geist, system-ui, sans-serif; color: var(--muted); background: transparent; border: 0; cursor: pointer; padding: 4px 8px; }
   .swatches { display: flex; gap: 12px; align-items: center; }
   .sw {
     width: 46px; height: 46px; border-radius: 50%; border: 2px solid #3a3a3a; cursor: pointer; padding: 0;
@@ -178,7 +209,7 @@
   .tog input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #ededed; transition: left .2s; }
   .tog input:checked { background: #45d483; }
   .tog input:checked::after { left: 21px; }
-  #themeClose { font: 600 20px Geist, system-ui, sans-serif; padding: 12px 20px; border-radius: 10px; border: 1px solid #3a3a3a; background: #1f1f1f; color: var(--text); cursor: pointer; }
+  #themeClose { font: 600 20px Geist, system-ui, sans-serif; padding: 9px 18px; border-radius: 10px; border: 1px solid #3a3a3a; background: #1f1f1f; color: var(--text); cursor: pointer; }
   #themeHint {
     position: absolute; left: 50%; top: 6px; transform: translateX(-50%); padding: 3px 12px; border-radius: 999px;
     background: rgba(0,0,0,.75); border: 1px solid #333; font-size: 15px; color: #aaa;
@@ -192,10 +223,11 @@
     flex-direction: column; justify-content: center; gap: 22px;
   }
   #setup h1 { margin: 0; font-size: 46px; }
-  #setup p { margin: 0; font-size: 24px; color: var(--muted); }
-  #setup .row { display: flex; align-items: center; gap: 16px; }
+  #setup p { margin: 0; font-size: 23px; line-height: 1.35; color: var(--muted); max-width: 1500px; }
+  #setup .row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  #setup a.hint { color: var(--muted); }
   #setup input[type=password] {
-    flex: 1; font: 500 28px GeistMono, Consolas, monospace; color: var(--text);
+    flex: 1; min-width: 240px; font: 500 28px GeistMono, Consolas, monospace; color: var(--text);
     background: #000; border: 2px solid #333; border-radius: 10px; padding: 14px 18px; outline: none;
   }
   #setup input[type=password]:focus { border-color: #888; }
@@ -205,8 +237,6 @@
   }
   #setup button.primary { background: #ededed; color: #000; border-color: #ededed; }
   #setup button:disabled { opacity: .5; cursor: default; }
-  #setup label { font-size: 22px; color: var(--muted); display: flex; align-items: center; gap: 10px; white-space: nowrap; }
-  #setup label input { width: 24px; height: 24px; }
   #setupMsg { font-size: 22px; min-height: 30px; }
   #setup .hint { font-size: 20px; color: #5c5c5c; }
   #setupMsg.err { color: var(--error); }
@@ -219,23 +249,37 @@
   <div id="colon"><i></i><i></i></div>
   <div id="empty">No deployments yet</div>
   <div id="error" class="ell"></div>
-  <div id="themeHint">S or right-click: background</div>
+  <div id="themeHint">S or right-click: settings</div>
 
   <div id="theme">
-    <h2>Display</h2>
-    <div class="swatches" id="swatches"></div>
-    <div class="toggles">
-      <label class="tog"><input type="checkbox" id="optGrad"> Gradient</label>
-      <label class="tog"><input type="checkbox" id="optFollow"> Follow newest project</label>
-      <div class="tog"><label class="tog"><input type="checkbox" id="optClock"> Clock when idle</label>
-        <span class="seg" id="idleSeg"><button data-min="15">15m</button><button data-min="30">30m</button><button data-min="60">1h</button></span></div>
+    <div class="tabs">
+      <button data-pane="display" class="on">Display</button>
+      <button data-pane="projects">Projects</button>
+      <button data-pane="account">Account</button>
+      <button id="themeClose">Done</button>
     </div>
-    <button id="themeClose">Done</button>
+    <div class="pane on" data-pane="display">
+      <div class="swatches" id="swatches"></div>
+      <div class="toggles">
+        <label class="tog"><input type="checkbox" id="optGrad"> Gradient</label>
+        <label class="tog"><input type="checkbox" id="optFollow"> Follow newest project</label>
+        <div class="tog"><label class="tog"><input type="checkbox" id="optClock"> Clock when idle</label>
+          <span class="seg" id="idleSeg"><button data-min="15">15m</button><button data-min="30">30m</button><button data-min="60">1h</button></span></div>
+        <label class="tog"><input type="checkbox" id="opt24"> 24-hour clock</label>
+      </div>
+    </div>
+    <div class="pane" data-pane="projects"><div id="projList"></div></div>
+    <div class="pane" data-pane="account">
+      <label class="field">Team <select id="teamSel"></select></label>
+      <button class="btn" id="changeToken">Change token</button>
+      <button class="btn" id="disconnect">Disconnect</button>
+    </div>
   </div>
 
   <div id="setup">
     <h1>Connect Vercel</h1>
-    <p>Create a token, paste it here. It stays in this browser and only goes to Vercel, to read your deployments and projects.</p>
+    <p>Shipboard reads your deployments with a Vercel access token. Vercel tokens can't be limited to read-only, so make one just for this board: scope it to the team you want to watch and give it an expiry date.</p>
+    <p>The token is saved in this browser. It goes to api.vercel.com, and to this site's own icon route when Shipboard runs on Vercel. Nowhere else.</p>
     <div class="row">
       <button id="openTokens">Get a token ↗</button>
       <input id="token" type="password" placeholder="Paste Vercel token" spellcheck="false" autocomplete="off">
@@ -243,15 +287,15 @@
       <button id="cancel">Cancel</button>
     </div>
     <div class="row">
-      <label style="display:none"><input id="startup" type="checkbox"></label>
-      <span class="hint">Double-click the strip for fullscreen. Add ?setup to the URL to change the token.</span>
+      <a class="hint" href="?demo">Try the demo</a>
+      <span class="hint">Double-click: fullscreen · S: settings</span>
       <div id="setupMsg"></div>
     </div>
   </div>
 </div>
 
 <script>
-const VISIBLE = 5;
+let VISIBLE = 5, COLS = 5, ROWS = 1;
 const ACTIVE = new Set(['BUILDING', 'QUEUED', 'INITIALIZING']);
 const LABEL = { READY: 'Ready', BUILDING: 'Building', INITIALIZING: 'Starting', QUEUED: 'Queued',
   ERROR: 'Error', CANCELED: 'Canceled', BLOCKED: 'Blocked' };
@@ -266,13 +310,52 @@ const errorEl = document.getElementById('error');
 const setupEl = document.getElementById('setup');
 let scale = 1;
 
-// ---------- scaling + cursor ----------
-function fit() {
-  scale = Math.min(innerWidth / 1920, innerHeight / 480);
-  stage.style.transform = `scale(${scale})`;
+// ---------- layout ----------
+// Cards keep roughly their strip shape and size. The grid is the columns and rows that fill the
+// window's shape at close to that size, so a strip screen, a monitor and a vertical screen each
+// get a sensible board. ?cols=&rows= forces a grid.
+const CARD_W = 366, CARD_H = 448, GAP = 14, PAD = 16, MAX_CARDS = 16;
+function gridFor(w, h) {
+  const aspect = w / h, want = Math.log(CARD_W / CARD_H);
+  const size = (c, r) => {
+    const H = PAD * 2 + r * CARD_H + (r - 1) * GAP, W = H * aspect;
+    return { c, r, W, H, cw: (W - PAD * 2 - (c - 1) * GAP) / c };
+  };
+  const fc = Number(params.get('cols')), fr = Number(params.get('rows'));
+  if (fc > 0 && fr > 0) return size(Math.min(fc, 12), Math.min(fr, 6));
+  const options = [];
+  // Score: how far the card shape is from the strip's, plus how far the scale is from 1.
+  for (let r = 1; r <= 6; r++) for (let c = 1; c * r <= MAX_CARDS; c++) {
+    const g = size(c, r);
+    if (g.cw < 250) break;
+    options.push({ ...g, score: Math.abs(Math.log(g.cw / CARD_H) - want) + Math.abs(Math.log(h / g.H)) });
+  }
+  return options.sort((a, b) => a.score - b.score)[0] || size(1, 1);
 }
-addEventListener('resize', fit); fit();
+function layout() {
+  const g = gridFor(innerWidth, innerHeight);
+  if (g.c !== COLS || g.r !== ROWS) {
+    COLS = g.c; ROWS = g.r; VISIBLE = g.c * g.r;
+    slots.splice(0).forEach((el) => el.remove());
+    cardsEl.style.setProperty('--cols', COLS);
+    cardsEl.style.setProperty('--rows', ROWS);
+    refresh();
+  }
+  stage.style.width = `${g.W}px`;
+  stage.style.height = `${g.H}px`;
+  scale = Math.min(innerWidth / g.W, innerHeight / g.H);
+  stage.style.transform = `scale(${scale})`;
+  // The clock's colon sits between the hour and minute tiles of the first row.
+  const after = COLS >= 5 ? 2 : COLS >= 2 ? 1 : 0;
+  const colon = document.getElementById('colon');
+  colon.classList.toggle('none', !after);
+  colon.style.setProperty('--colon-x', `${PAD + after * g.cw + (after - 1) * GAP + GAP / 2 - 7}px`);
+  const rowH = (g.H - PAD * 2 - (ROWS - 1) * GAP) / ROWS;
+  colon.style.setProperty('--colon-top', `${PAD + clockRow() * (rowH + GAP)}px`);
+  colon.style.setProperty('--colon-h', `${rowH}px`);
+}
 
+// ---------- cursor ----------
 let cursorTimer;
 function wakeCursor() {
   document.body.classList.remove('hide-cursor');
@@ -302,19 +385,28 @@ function duration(ms) {
 }
 
 // ---------- projects ----------
-// Board names + accents. Unknown projects get a cleaned-up name and a stable color.
-const PROJECTS = {
-  'malk-tv': ['Malk', '#ff8178'], 'agoure': ['Agoure', '#ff8cc0'], 'agoure-api': ['Agoure API', '#ff8cc0'],
-  'foodbrain': ['FoodBrain', '#ff8cc0'], 'jeremy-kaye-repo': ['JeremyKaye.com', '#2dd4bf'],
-  'lifehoney': ['LifeHoney', '#ffb000'], 'eidola': ['Eidola', '#d9a441'], 'checker-autogen': ['Checker AutoGen', '#c75d47'],
-  'verdantium-repo': ['Verdantium', '#7bd389'], 'gerver-md': ['GerverMD', '#6fb3ff'], 'lab-atlas-repository': ['Lab Atlas', '#a9b6ff'],
-};
+// Names and colors come from the project slug unless changed in settings (Projects tab).
 const PALETTE = ['#ff8178', '#ffb000', '#7bd389', '#2dd4bf', '#6fb3ff', '#a9b6ff', '#ff8cc0', '#d9a441'];
-function projectInfo(slug) {
-  if (PROJECTS[slug]) return { name: PROJECTS[slug][0], accent: PROJECTS[slug][1] };
-  const name = slug.replace(/-(repo|repository|app|web|site)$/, '').split(/[-_]/).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+let prefs = {}; // project -> { name, color, icon: 'initials' | https URL, hidden }
+try { prefs = JSON.parse(localStorage.getItem('strip.projectPrefs') || '{}'); } catch {}
+const ACRONYMS = new Set(['api', 'ai', 'ui', 'cms', 'cli', 'db', 'sdk', 'mcp', 'seo', 'crm']);
+function autoName(slug) {
+  return slug.replace(/-(repo|repository|app|web|site)$/, '').split(/[-_]/).filter(Boolean)
+    .map((w) => ACRONYMS.has(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)).join(' ') || slug;
+}
+function autoColor(slug) {
   let h = 0; for (const ch of slug) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return { name, accent: PALETTE[h % PALETTE.length] };
+  return PALETTE[h % PALETTE.length];
+}
+function projectInfo(slug) {
+  const p = prefs[slug] || {};
+  return { name: p.name || autoName(slug), accent: p.color || autoColor(slug) };
+}
+function projectIcon(slug) {
+  const p = prefs[slug] || {};
+  if (p.icon === 'initials') return null;
+  if (p.icon) return p.icon;
+  return icons[slug] || null;
 }
 function initials(name) {
   const words = name.replace(/\.(com|tv|app|io|dev)$/i, '').match(/[A-Z][a-z]*|[a-z]+|\d+/g) || [name];
@@ -331,8 +423,9 @@ function cardHTML(d) {
   const active = ACTIVE.has(d.state);
   const start = d.buildingAt || d.created;
   const info = projectInfo(d.project);
-  const icon = icons[d.project]
-    ? `<div class="icon"><img src="${esc(icons[d.project])}" alt="" referrerpolicy="no-referrer"></div>`
+  const src = projectIcon(d.project);
+  const icon = src
+    ? `<div class="icon"><img src="${esc(src)}" alt="" referrerpolicy="no-referrer"></div>`
     : (() => { const i = initials(info.name); return `<div class="icon"><span class="mono${i.length > 1 ? ' two' : ''}" style="color:${info.accent}">${esc(i)}</span></div>`; })();
   const when = active
     ? `<span class="digits" data-elapsed="${start}">${digitsHTML(clock(Date.now() - start))}</span>`
@@ -414,7 +507,7 @@ function feedItems(list) {
     const d = list[i];
     if (!d) return { sig: 'blank', html: BLANK };
     return {
-      sig: JSON.stringify(d) + '|' + (icons[d.project] || '').length + '|' + (typical[d.project] || 0),
+      sig: JSON.stringify(d) + '|' + JSON.stringify(projectInfo(d.project)) + '|' + (projectIcon(d.project) || '').length + '|' + (typical[d.project] || 0),
       html: `<div class="card s-${d.state}">${cardHTML(d)}</div>`,
       id: d.id, state: d.state, href: d.inspectorUrl,
     };
@@ -451,8 +544,10 @@ function renderSlots(items) {
 let feedList = [];
 let feedLoaded = false; // stays false until the first real feed arrives, so boot never flashes the clock
 let peekUntil = 0;
-const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+const dateText = (d, o) => new Intl.DateTimeFormat(undefined, o).format(d).replace(/\./g, '').toUpperCase();
+// 24-hour unless set otherwise, when the browser's locale uses it.
+const LOCALE_24H = !/h1[12]/.test(new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions().hourCycle || 'h12');
+const use24h = () => theme.h24 ?? LOCALE_24H;
 
 function lastActivity(list) {
   return list.reduce((t, d) => Math.max(t, d.ready || 0, d.created || 0), 0);
@@ -476,16 +571,27 @@ function clockStatus() {
   return t ? { sig: 'ok', html: `<div class="cstatus">Last deploy <span data-ago="${t}">${ago(t)}</span></div>` } : { sig: 'none', html: '' };
 }
 function clockItems() {
-  const now = new Date();
-  const h12 = now.getHours() % 12 || 12;
-  const digits = String(h12).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
-  const ap = now.getHours() < 12 ? 'AM' : 'PM';
-  const date = `${DAYS[now.getDay()]} · ${MONTHS[now.getMonth()]} ${now.getDate()}`;
+  const now = new Date(), h24 = use24h();
+  const hh = String(h24 ? now.getHours() : now.getHours() % 12 || 12).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const day = dateText(now, { weekday: 'short' }), md = dateText(now, { month: 'short', day: 'numeric' });
+  const side = h24 ? `<div class="ap day">${day}</div><div class="date">${md}</div>`
+    : `<div class="ap">${now.getHours() < 12 ? 'AM' : 'PM'}</div><div class="date">${day} · ${md}</div>`;
   const st = clockStatus();
-  return [
-    ...[...digits].map((c) => ({ sig: 'clock:' + c, html: `<div class="card clock"><div class="big">${c}</div></div>` })),
-    { sig: `clock:${ap}|${date}|${st.sig}`, html: `<div class="card clock ampm"><div class="ap">${ap}</div><div class="date">${date}</div>${st.html}</div>` },
-  ];
+  // Four digit tiles when a row has room for them and the side tile, else one tile each for hours and minutes.
+  const tiles = COLS >= 5
+    ? [...hh + mm].map((c) => ({ sig: 'clock:' + c, html: `<div class="card clock"><div class="big">${c}</div></div>` }))
+    : [hh, mm].map((t) => ({ sig: 'clock:' + t, html: `<div class="card clock"><div class="big pair">${t}</div></div>` }));
+  tiles.push({ sig: `clock:${side}|${st.sig}`, html: `<div class="card clock ampm">${side}${st.html}</div>` });
+  const before = clockRow() * COLS;
+  const out = [...Array(before).fill({ sig: 'blank', html: BLANK }), ...tiles];
+  while (out.length < VISIBLE) out.push({ sig: 'blank', html: BLANK });
+  return out.slice(0, VISIBLE);
+}
+// The clock sits in the middle rows of a taller grid.
+function clockRow() {
+  const tiles = COLS >= 5 ? 5 : 3;
+  return Math.max(0, Math.floor((ROWS - Math.ceil(tiles / COLS)) / 2));
 }
 function refresh() {
   const idle = isIdle();
@@ -554,7 +660,8 @@ const optGrad = document.getElementById('optGrad');
 const optFollow = document.getElementById('optFollow');
 const optClock = document.getElementById('optClock');
 const idleSeg = document.getElementById('idleSeg');
-let theme = { bg: '#000000', gradient: false, follow: false, clock: true, idleMin: 30 };
+const opt24 = document.getElementById('opt24');
+let theme = { bg: '#000000', gradient: false, follow: false, clock: true, idleMin: 30, h24: null };
 try { theme = { ...theme, ...JSON.parse(localStorage.getItem('strip.theme') || '{}') }; } catch {}
 let newestAccent = null;
 
@@ -584,6 +691,7 @@ function applyTheme() {
   optGrad.checked = theme.gradient;
   optFollow.checked = theme.follow;
   optClock.checked = theme.clock;
+  opt24.checked = use24h();
   idleSeg.classList.toggle('off', !theme.clock);
   idleSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.min) === theme.idleMin));
 }
@@ -604,6 +712,7 @@ customColor.addEventListener('input', () => saveTheme({ bg: customColor.value, f
 optGrad.addEventListener('change', () => saveTheme({ gradient: optGrad.checked }));
 optFollow.addEventListener('change', () => saveTheme({ follow: optFollow.checked }));
 optClock.addEventListener('change', () => saveTheme({ clock: optClock.checked }));
+opt24.addEventListener('change', () => saveTheme({ h24: opt24.checked }));
 idleSeg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) saveTheme({ idleMin: Number(b.dataset.min) }); });
 
 const hintEl = document.getElementById('themeHint');
@@ -613,6 +722,7 @@ function toggleTheme(on = !themeOpen()) {
   themeEl.classList.toggle('open', on);
   if (on) {
     customColor.value = theme.bg; document.body.classList.remove('hide-cursor');
+    renderProjects();
     try { localStorage.setItem('strip.hintSeen', String(Number(localStorage.getItem('strip.hintSeen') || 0) + 1)); } catch {}
     hintEl.style.opacity = 0;
   }
@@ -639,27 +749,105 @@ addEventListener('mousemove', () => {
 applyTheme();
 
 // ---------- feed + setup wiring ----------
-function showSetup(on, { cancellable = false, startsWithWindows = true } = {}) {
+function showSetup(on, { cancellable = false } = {}) {
   setupEl.style.display = on ? 'flex' : 'none';
   document.getElementById('cancel').style.display = cancellable ? '' : 'none';
-  document.getElementById('startup').checked = startsWithWindows;
   if (on) { document.body.classList.remove('hide-cursor'); setTimeout(() => document.getElementById('token').focus(), 50); }
 }
 
+let lastFeed = null, feedAll = [];
 function onFeed(f) {
+  lastFeed = f;
   if (f.needsToken && !f.deployments.length) { showSetup(true); return; }
   if (setupEl.dataset.manual !== '1') showSetup(false);
   icons = f.icons || icons;
   typical = f.typical || typical;
   if (f.loaded) feedLoaded = true;
-  update(f.deployments || []);
-  const top = (f.deployments || [])[0];
-  const accent = top ? projectInfo(top.project).accent : null;
+  feedAll = f.deployments || [];
+  const shown = feedAll.filter((d) => !prefs[d.project]?.hidden);
+  update(shown);
+  const accent = shown[0] ? projectInfo(shown[0].project).accent : null;
   if (accent !== newestAccent) { newestAccent = accent; if (theme.follow) applyTheme(); }
-  emptyEl.style.display = f.deployments.length ? 'none' : 'flex';
+  emptyEl.style.display = shown.length ? 'none' : 'flex';
   errorEl.style.display = f.error ? 'block' : 'none';
   errorEl.textContent = f.error ? `⚠ ${f.error}` : '';
 }
+
+// ---------- settings: tabs, projects, account ----------
+themeEl.querySelector('.tabs').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-pane]'); if (!b) return;
+  themeEl.querySelectorAll('[data-pane]').forEach((el) => el.classList.toggle('on', el.dataset.pane === b.dataset.pane));
+  if (b.dataset.pane === 'projects') renderProjects();
+  if (b.dataset.pane === 'account') loadTeams();
+});
+
+const projList = document.getElementById('projList');
+function setPref(slug, p) {
+  for (const k of Object.keys(p)) if (p[k] === undefined || p[k] === '') delete p[k];
+  if (Object.keys(p).length) prefs[slug] = p; else delete prefs[slug];
+  try { localStorage.setItem('strip.projectPrefs', JSON.stringify(prefs)); } catch {}
+  if (lastFeed) onFeed(lastFeed);
+}
+function iconPreview(slug) {
+  const src = projectIcon(slug), info = projectInfo(slug);
+  return src ? `<img src="${esc(src)}" alt="" referrerpolicy="no-referrer">` : `<span style="color:${info.accent}">${esc(initials(info.name))}</span>`;
+}
+function projRow(slug) {
+  const p = prefs[slug] || {}, info = projectInfo(slug);
+  const mode = p.icon === 'initials' ? 'initials' : p.icon ? 'url' : 'auto';
+  const opt = (v, label) => `<option value="${v}"${mode === v ? ' selected' : ''}>${label}</option>`;
+  return `<div class="prow" data-slug="${esc(slug)}">
+    <div class="picon">${iconPreview(slug)}</div>
+    <input type="text" data-k="name" value="${esc(p.name || '')}" placeholder="${esc(autoName(slug))}" spellcheck="false">
+    <input type="color" data-k="color" value="${info.accent}" title="Color">
+    <select data-k="icon">${opt('auto', 'Site icon')}${opt('initials', 'Initials')}${opt('url', 'Image URL')}</select>
+    <input type="text" data-k="url" value="${mode === 'url' ? esc(p.icon) : ''}" placeholder="https://…" spellcheck="false"${mode === 'url' ? '' : ' hidden'}>
+    <label class="tog"><input type="checkbox" data-k="hidden"${p.hidden ? ' checked' : ''}> Hide</label>
+    <button data-k="reset" title="Reset">Reset</button>
+  </div>`;
+}
+function renderProjects() {
+  // Recently deployed first, then the rest of the account's projects, then any with settings.
+  const names = [...new Set([...feedAll.map((d) => d.project), ...api.projectNames(), ...Object.keys(prefs)])];
+  projList.innerHTML = names.length ? names.map(projRow).join('') : '<span class="muted">No projects yet</span>';
+}
+projList.addEventListener('change', (e) => {
+  const row = e.target.closest('.prow'), k = e.target.dataset.k; if (!row || !k) return;
+  const slug = row.dataset.slug, p = { ...(prefs[slug] || {}) };
+  const url = row.querySelector('[data-k=url]');
+  if (k === 'name') p.name = e.target.value.trim();
+  if (k === 'color') p.color = e.target.value;
+  if (k === 'hidden') p.hidden = e.target.checked || undefined;
+  if (k === 'icon') {
+    url.hidden = e.target.value !== 'url';
+    p.icon = e.target.value === 'initials' ? 'initials' : e.target.value === 'url' && /^https:\/\//.test(url.value.trim()) ? url.value.trim() : undefined;
+    if (e.target.value === 'url' && !p.icon) url.focus();
+  }
+  if (k === 'url') p.icon = /^https:\/\//.test(e.target.value.trim()) ? e.target.value.trim() : undefined;
+  setPref(slug, p);
+  row.querySelector('.picon').innerHTML = iconPreview(slug);
+});
+projList.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-k=reset]'); if (!b) return;
+  const row = b.closest('.prow');
+  setPref(row.dataset.slug, {});
+  row.outerHTML = projRow(row.dataset.slug);
+});
+
+const teamSel = document.getElementById('teamSel');
+async function loadTeams() {
+  teamSel.innerHTML = '<option>Loading…</option>';
+  const r = await api.listTeams();
+  teamSel.innerHTML = r.teams.map((t) => `<option value="${esc(t.id)}"${t.id === r.current ? ' selected' : ''}>${esc(t.name)}</option>`).join('');
+}
+teamSel.addEventListener('change', () => api.setTeam(teamSel.value));
+document.getElementById('changeToken').onclick = () => {
+  toggleTheme(false); setupEl.dataset.manual = '1'; showSetup(true, { cancellable: true });
+};
+document.getElementById('disconnect').onclick = () => {
+  if (!confirm('Remove the Vercel token from this browser?')) return;
+  toggleTheme(false); api.disconnect();
+};
 
 document.getElementById('openTokens').onclick = () => api.openTokenPage();
 document.getElementById('cancel').onclick = () => { setupEl.dataset.manual = ''; showSetup(false); };
@@ -667,7 +855,7 @@ document.getElementById('token').addEventListener('keydown', (e) => { if (e.key 
 document.getElementById('save').onclick = async () => {
   const btn = document.getElementById('save'), msg = document.getElementById('setupMsg');
   btn.disabled = true; msg.className = ''; msg.textContent = 'Checking…';
-  const r = await api.saveToken(document.getElementById('token').value, document.getElementById('startup').checked);
+  const r = await api.saveToken(document.getElementById('token').value);
   btn.disabled = false;
   if (r.ok) {
     msg.className = 'ok'; msg.textContent = `Connected to ${r.team}`;
@@ -684,14 +872,16 @@ stage.addEventListener('dblclick', () => {
 });
 
 api.onFeed(onFeed);
-api.onShowSetup((s) => { setupEl.dataset.manual = '1'; showSetup(true, { cancellable: true, startsWithWindows: s.startsWithWindows }); });
+api.onShowSetup(() => { setupEl.dataset.manual = '1'; showSetup(true, { cancellable: true }); });
 api.getFeed().then(onFeed);
+addEventListener('resize', layout);
+layout();
 
 // ---------- web API: polls Vercel's API straight from this browser ----------
 // The token lives in this browser's localStorage and is only ever sent to api.vercel.com.
 function webApi() {
   const POLL_ACTIVE_MS = 4000, POLL_IDLE_MS = 10000;
-  const FEED_SIZE = 8, FETCH_SIZE = 20;
+  const FETCH_SIZE = 20;
   const PROJECTS_TTL = 30 * 6e4, PROJECTS_RETRY = 6e4;
   // Vercel's avatar for the stock Next.js / Vercel favicon: show initials instead.
   const DEFAULT_AVATARS = new Set(['f994aa8c46fd311e5c471cb97053e39b97e2077c']);
@@ -792,7 +982,7 @@ function webApi() {
     const name = projects?.[d.projectId]?.name;
     return name && name !== d.project ? { ...d, project: name } : d;
   });
-  const visible = () => named().filter((d) => !isSyncMerge(d)).slice(0, FEED_SIZE);
+  const visible = () => named().filter((d) => !isSyncMerge(d));
   // A site's own favicon wins; Vercel's avatar fills in where there isn't one.
   function iconsOf() {
     const out = {};
@@ -887,7 +1077,7 @@ function webApi() {
   addEventListener('online', poll);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 
-  if (params.has('setup')) setTimeout(() => setupListeners.forEach((f) => f({ startsWithWindows: false })), 0);
+  if (params.has('setup')) setTimeout(() => setupListeners.forEach((f) => f()), 0);
   feed.icons = iconsOf();
   poll();
 
@@ -896,6 +1086,31 @@ function webApi() {
     onFeed: (f) => listeners.push(f),
     onShowSetup: (f) => setupListeners.push(f),
     openTokenPage: () => window.open('https://vercel.com/account/tokens', '_blank', 'noopener'),
+    projectNames: () => Object.values(projects || {}).map((p) => p.name).sort((a, b) => a.localeCompare(b)),
+    listTeams: async () => {
+      const current = store.get('strip.team', '');
+      try {
+        const { teams = [] } = await vercel('/v2/teams', { limit: 50 }, store.get('strip.token', ''));
+        const list = teams.map((t) => ({ id: t.id, name: t.name || t.slug }));
+        return { teams: list.length ? list : [{ id: '', name: 'Personal account' }], current };
+      } catch (e) {
+        return { teams: [{ id: current, name: e.message }], current };
+      }
+    },
+    setTeam: (id) => {
+      store.set('strip.team', id);
+      all = []; projects = null; projectsAt = 0; store.del('strip.projectsById');
+      siteIcons = {}; store.del('strip.icons');
+      feed = { ...feed, deployments: [], icons: {}, typical: {} };
+      emit(); poll();
+    },
+    disconnect: () => {
+      clearTimeout(timer);
+      ['strip.token', 'strip.team', 'strip.projectsById', 'strip.icons'].forEach((k) => store.del(k));
+      all = []; projects = null; projectsAt = 0; siteIcons = {};
+      feed = { deployments: [], error: null, needsToken: true, icons: {}, typical: {} };
+      emit();
+    },
     saveToken: async (token) => {
       token = String(token || '').trim();
       if (!token) return { ok: false, error: 'Paste a token first.' };
@@ -926,24 +1141,25 @@ function demoApi() {
       ready: state === 'READY' || state === 'ERROR' ? now - age + 3e3 + build : null, target, branch, message, pr, sha: sha(), inspectorUrl: null };
   };
   const hex = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -1.5 26 28" fill="none"><path d="M11 1 20.5 6.5v12L11 24 1.5 18.5v-12L11 1Z" stroke="#d4aa4b" stroke-width="1.6" stroke-linejoin="round"/></svg>');
+  const dot = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#7bd389"/><circle cx="12" cy="12" r="4" fill="#0d0d0d"/></svg>');
   let list = [
-    mk('malk-tv', 'READY', 19 * m, 'production', 'master', 'House stations: Doctor Who (1,835 BBC scenes, 110 h, live)', 118e3, '219'),
-    mk('lifehoney', 'READY', 40 * m, 'production', 'main', 'shop: collection grid spacing and product card hover states', 41e3),
-    mk('agoure', 'ERROR', 52 * m, null, 'feat/lifecycle-emails', 'lifecycle emails: welcome + week-one nudge templates', 34e3),
-    mk('malk-tv', 'READY', 1.4 * h, 'production', 'master', 'House stations: Queen (211 videos, 14.6 h, one 24/7 block)', 97e3, '217'),
-    mk('jeremy-kaye-repo', 'READY', 3 * h, null, 'claude/phaserunner-case-study-9c1e2a', 'work: add PhaseRunner case study and hero panel', 39e3),
-    mk('agoure-api', 'READY', 26 * h, 'production', 'main', 'api: plan endpoint returns nextShop label', 22e3),
+    mk('northwind-web', 'READY', 19 * m, 'production', 'main', 'Pricing page: annual toggle and plan comparison', 118e3, '219'),
+    mk('lumen-shop', 'READY', 40 * m, 'production', 'main', 'Checkout: free shipping banner over $75', 41e3),
+    mk('atlas-api', 'ERROR', 52 * m, null, 'feat/rate-limits', 'Rate limits per API key with a burst allowance', 34e3),
+    mk('northwind-web', 'READY', 1.4 * h, 'production', 'main', 'Blog: RSS feed and reading time', 97e3, '217'),
+    mk('field-notes', 'READY', 3 * h, null, 'claude/offline-sync-9c1e2a', 'Offline sync for drafts', 39e3),
+    mk('atlas-api', 'READY', 26 * h, 'production', 'main', 'Health check returns the build version', 22e3),
   ];
   const pool = [
-    ['malk-tv', null, 'claude/flash-era-station-de1af6', 'house stations: publish Flash & Newgrounds Era'],
-    ['lifehoney', 'production', 'main', 'checkout: free shipping banner over $75'],
-    ['agoure', null, 'feat/pantry-scan', 'kitchen: scan receipts into pantry items'],
-    ['jeremy-kaye-repo', 'production', 'main', 'blog: weekly work log #12'],
-    ['malk-tv', 'production', 'master', 'player: resume where you left off', '221'],
-    ['eidola', null, 'feat/blink', 'avatar: idle blink and breathing loop'],
+    ['field-notes', null, 'claude/tag-search-de1af6', 'Search notes by tag'],
+    ['lumen-shop', 'production', 'main', 'Product cards: hover states and quick add'],
+    ['atlas-api', null, 'feat/webhooks', 'Webhook retries with exponential backoff'],
+    ['tidepool-docs', 'production', 'main', 'Docs: getting started rewrite'],
+    ['northwind-web', 'production', 'main', 'Account: resume checkout where you left off', '221'],
+    ['pantry', null, 'feat/receipt-scan', 'Scan receipts into pantry items'],
   ];
-  const typical = { 'malk-tv': 8e3, lifehoney: 7e3, agoure: 6e3, 'jeremy-kaye-repo': 6e3, eidola: 7e3 };
-  const feedOf = () => ({ deployments: list.slice(0, 8), needsToken: false, error: null, icons: { lifehoney: hex }, typical, loaded: true });
+  const typical = { 'northwind-web': 8e3, 'lumen-shop': 7e3, 'atlas-api': 6e3, 'field-notes': 6e3, 'tidepool-docs': 6e3, pantry: 7e3 };
+  const feedOf = () => ({ deployments: list.slice(0, 8), needsToken: false, error: null, icons: { 'lumen-shop': hex, pantry: dot }, typical, loaded: true });
   const listeners = [];
   const emit = () => listeners.forEach((f) => f(feedOf()));
   let step = 0;
@@ -968,6 +1184,10 @@ function demoApi() {
     onShowSetup: () => {},
     saveToken: async () => ({ ok: false, error: 'Demo mode' }),
     openTokenPage: () => {},
+    projectNames: () => [...new Set([...list.map((d) => d.project), ...pool.map(([p]) => p)])],
+    listTeams: async () => ({ teams: [{ id: 'demo', name: 'Demo team' }], current: 'demo' }),
+    setTeam: () => {},
+    disconnect: () => {},
   };
 }
 </script>
