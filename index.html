@@ -711,7 +711,10 @@ function webApi() {
   let timer = null, backoff = 1;
   let all = [];
   // Project name -> { icon, hosts }. Cached so icons show right away on reload.
-  let { at: projectsAt = 0, projects = null } = store.get('strip.projects', {});
+  // Project id -> { name, icon, hosts }. Keyed by id because a deployment keeps the project
+  // name it was made under, so a renamed project's old deploys carry the old name.
+  let { at: projectsAt = 0, projects = null } = store.get('strip.projectsById', {});
+  store.del('strip.projects'); // older cache, keyed by name
   let projectsBusy = false;
   const emit = () => listeners.forEach((f) => f(feed));
 
@@ -753,6 +756,7 @@ function webApi() {
     return {
       id: d.uid || d.id,
       project: d.name,
+      projectId: d.projectId || null,
       state: d.state || d.readyState || 'UNKNOWN',
       created: d.created || d.createdAt || 0,
       buildingAt: d.buildingAt || null,
@@ -785,12 +789,17 @@ function webApi() {
   const isSyncMerge = (d) => d.target !== 'production'
     && /^Merge (remote-tracking )?(branch )?'?(origin\/)?(master|main)'? into\b/i.test(d.message || '');
   // The project serving this page: its own deploys are noise on the board.
-  const isSelf = (d) => !!projects?.[d.project]?.hosts.includes(location.hostname);
-  const visible = () => all.filter((d) => !isSelf(d) && !isSyncMerge(d)).slice(0, FEED_SIZE);
+  const isSelf = (d) => !!projects?.[d.projectId]?.hosts.includes(location.hostname);
+  // Deployments under each project's current name.
+  const named = () => all.map((d) => {
+    const name = projects?.[d.projectId]?.name;
+    return name && name !== d.project ? { ...d, project: name } : d;
+  });
+  const visible = () => named().filter((d) => !isSelf(d) && !isSyncMerge(d)).slice(0, FEED_SIZE);
   // A site's own favicon wins; Vercel's avatar fills in where there isn't one.
   function iconsOf() {
     const out = {};
-    for (const [n, p] of Object.entries(projects || {})) if (p.icon) out[n] = p.icon;
+    for (const p of Object.values(projects || {})) if (p.icon) out[p.name] = p.icon;
     for (const [n, c] of Object.entries(siteIcons)) if (c.url) out[n] = c.url;
     return out;
   }
@@ -798,7 +807,7 @@ function webApi() {
   async function ensureSiteIcons(token) {
     if (siteIconsOff || siteIconsBusy) return;
     const now = Date.now();
-    const todo = [...new Set(all.map((d) => d.project))].filter((p) => {
+    const todo = [...new Set(named().map((d) => d.project))].filter((p) => {
       const c = siteIcons[p];
       return !c || now - c.at > (c.url ? ICON_TTL : ICON_FAIL_TTL);
     });
@@ -830,19 +839,20 @@ function webApi() {
 
   // Project icons are the avatars Vercel captures from each site's favicon.
   async function ensureProjects(token) {
-    const unknown = all.some((d) => !projects || !(d.project in projects));
+    const unknown = all.some((d) => !projects || (d.projectId && !(d.projectId in projects)));
     const age = Date.now() - projectsAt;
     if (projectsBusy || age < (unknown ? PROJECTS_RETRY : PROJECTS_TTL)) return;
     projectsBusy = true;
     try {
       const { projects: list = [] } = await vercel('/v9/projects', { limit: 100, teamId: store.get('strip.team', '') }, token);
-      projects = Object.fromEntries(list.map((p) => [p.name, {
+      projects = Object.fromEntries(list.map((p) => [p.id, {
+        name: p.name,
         icon: p.avatar && !DEFAULT_AVATARS.has(p.avatar) ? `https://vercel.com/api/www/avatar/${p.avatar}?s=128` : null,
         hosts: hostsOf(p),
       }]));
       projectsAt = Date.now();
-      store.set('strip.projects', { at: projectsAt, projects });
-      feed = { ...feed, deployments: visible(), icons: iconsOf() };
+      store.set('strip.projectsById', { at: projectsAt, projects });
+      feed = { ...feed, deployments: visible(), typical: typicalTimes(named()), icons: iconsOf() };
       emit();
     } catch {
       projectsAt = Date.now(); // try again after PROJECTS_RETRY
@@ -871,7 +881,7 @@ function webApi() {
       const r = await fetchFeed(token, team);
       if (team == null) store.set('strip.team', r.teamId);
       all = r.list;
-      feed = { ...feed, deployments: visible(), typical: typicalTimes(all), icons: iconsOf(), error: null, needsToken: false, loaded: true };
+      feed = { ...feed, deployments: visible(), typical: typicalTimes(named()), icons: iconsOf(), error: null, needsToken: false, loaded: true };
       backoff = 1;
       if (all.some((d) => ACTIVE.has(d.state))) next = POLL_ACTIVE_MS;
       ensureProjects(token);
@@ -905,7 +915,7 @@ function webApi() {
         const r = await fetchFeed(token, null);
         store.set('strip.token', token);
         store.set('strip.team', r.teamId);
-        projects = null; projectsAt = 0; store.del('strip.projects');
+        projects = null; projectsAt = 0; store.del('strip.projectsById');
         siteIcons = {}; store.del('strip.icons');
         if (params.has('setup')) history.replaceState(null, '', location.pathname);
         poll();
