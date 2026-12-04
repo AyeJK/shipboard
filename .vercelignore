@@ -3,3 +3,5 @@
 .git
 .env*
 README.md
+docs
+LICENSE
