@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src https://cdn.jsdelivr.net; img-src 'self' data: https://vercel.com; connect-src https://api.vercel.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
 <title>Shipboard</title>
-<link rel="manifest" href="/manifest.json">
-<link rel="icon" href="/icon.svg">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
 <meta name="theme-color" content="#000000">
 <style>
   @font-face { font-family: Geist; src: url(https://cdn.jsdelivr.net/npm/geist@1.9.2/dist/fonts/geist-sans/Geist-Regular.woff2); font-weight: 400; }
@@ -235,7 +235,7 @@
 
   <div id="setup">
     <h1>Connect Vercel</h1>
-    <p>Create a token, paste it here. It stays in this browser and is only used to read your deployments and project domains.</p>
+    <p>Create a token, paste it here. It stays in this browser and only goes to Vercel, to read your deployments and projects.</p>
     <div class="row">
       <button id="openTokens">Get a token ↗</button>
       <input id="token" type="password" placeholder="Paste Vercel token" spellcheck="false" autocomplete="off">
@@ -332,7 +332,7 @@ function cardHTML(d) {
   const start = d.buildingAt || d.created;
   const info = projectInfo(d.project);
   const icon = icons[d.project]
-    ? `<div class="icon"><img src="${esc(icons[d.project])}" alt=""></div>`
+    ? `<div class="icon"><img src="${esc(icons[d.project])}" alt="" referrerpolicy="no-referrer"></div>`
     : (() => { const i = initials(info.name); return `<div class="icon"><span class="mono${i.length > 1 ? ' two' : ''}" style="color:${info.accent}">${esc(i)}</span></div>`; })();
   const when = active
     ? `<span class="digits" data-elapsed="${start}">${digitsHTML(clock(Date.now() - start))}</span>`
@@ -687,49 +687,143 @@ api.onFeed(onFeed);
 api.onShowSetup((s) => { setupEl.dataset.manual = '1'; showSetup(true, { cancellable: true, startsWithWindows: s.startsWithWindows }); });
 api.getFeed().then(onFeed);
 
-// ---------- web API: polls /api on this deployment ----------
+// ---------- web API: polls Vercel's API straight from this browser ----------
+// The token lives in this browser's localStorage and is only ever sent to api.vercel.com.
 function webApi() {
   const POLL_ACTIVE_MS = 4000, POLL_IDLE_MS = 10000;
-  const ICON_TTL = 24 * 36e5, ICON_FAIL_TTL = 6 * 36e5;
+  const FEED_SIZE = 8, FETCH_SIZE = 20;
+  const PROJECTS_TTL = 30 * 6e4, PROJECTS_RETRY = 6e4;
+  // Vercel's avatar for the stock Next.js / Vercel favicon: show initials instead.
+  const DEFAULT_AVATARS = new Set(['f994aa8c46fd311e5c471cb97053e39b97e2077c']);
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
     del(k) { try { localStorage.removeItem(k); } catch {} },
   };
+  store.del('strip.icons'); // favicons scraped by the old server routes
+
   const listeners = [], setupListeners = [];
   let feed = { deployments: [], error: null, needsToken: !store.get('strip.token', ''), icons: {}, typical: {} };
   let timer = null, backoff = 1;
-  let iconCache = store.get('strip.icons', {});
-  let iconsBusy = false;
-  const currentIcons = () => Object.fromEntries(Object.entries(iconCache).filter(([, v]) => v.url).map(([k, v]) => [k, v.url]));
-  feed.icons = currentIcons();
+  let all = [];
+  // Project name -> { icon, hosts }. Cached so icons show right away on reload.
+  let { at: projectsAt = 0, projects = null } = store.get('strip.projects', {});
+  let projectsBusy = false;
   const emit = () => listeners.forEach((f) => f(feed));
 
-  async function call(path, token) {
-    const r = await fetch(path, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
-    const body = await r.json().catch(() => ({}));
-    if (!r.ok) { const e = new Error(body.error || `Error ${r.status}`); e.status = r.status; throw e; }
-    return body;
+  async function vercel(path, query, token) {
+    const u = new URL(path, 'https://api.vercel.com');
+    for (const [k, v] of Object.entries(query || {})) if (v != null && v !== '') u.searchParams.set(k, String(v));
+    let r;
+    try {
+      r = await fetch(u, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+    } catch {
+      const e = new Error(navigator.onLine ? "Can't reach Vercel, retrying…" : 'Offline, retrying…');
+      e.status = 0;
+      throw e;
+    }
+    if (!r.ok) {
+      const bad = r.status === 401 || r.status === 403;
+      const e = new Error(bad ? 'Vercel rejected the token.' : r.status === 429 ? 'Vercel rate limit hit, slowing down…' : `Vercel API error ${r.status}`);
+      e.status = bad ? 401 : r.status;
+      throw e;
+    }
+    return r.json();
   }
 
-  async function ensureIcons(list) {
-    if (iconsBusy) return;
-    const token = store.get('strip.token', '');
-    const now = Date.now();
-    const todo = [...new Set(list.map((d) => d.project))].filter((p) => {
-      const c = iconCache[p];
-      return !c || now - c.at > (c.url ? ICON_TTL : ICON_FAIL_TTL);
-    });
-    if (!todo.length || !token) return;
-    iconsBusy = true;
+  function norm(d) {
+    const m = d.meta || {};
+    const msg = m.githubCommitMessage || m.gitlabCommitMessage || m.bitbucketCommitMessage || '';
+    const lines = msg.split('\n').map((l) => l.trim()).filter(Boolean);
+    let message = lines[0] || (d.source && d.source !== 'api' ? `Deployed via ${d.source}` : 'Manual deploy');
+    let pr = m.githubPrId || null;
+    const merge = message.match(/^Merge pull request #(\d+) from \S+?\/(.+)$/);
+    if (merge) {
+      // GitHub merge commits put the PR title on the following line.
+      pr = merge[1];
+      message = lines[1] || merge[2].replace(/^[a-z]+\//, '').replace(/[-_]/g, ' ');
+    } else {
+      const squash = message.match(/^(.*?)\s*\(#(\d+)\)$/);
+      if (squash) { message = squash[1]; pr = squash[2]; }
+    }
+    return {
+      id: d.uid || d.id,
+      project: d.name,
+      state: d.state || d.readyState || 'UNKNOWN',
+      created: d.created || d.createdAt || 0,
+      buildingAt: d.buildingAt || null,
+      ready: d.ready || null,
+      target: d.target || null,
+      branch: m.githubCommitRef || m.gitlabCommitRef || m.bitbucketCommitRef || null,
+      message,
+      pr,
+      sha: (m.githubCommitSha || m.gitlabCommitSha || m.bitbucketCommitSha || '').slice(0, 7) || null,
+      inspectorUrl: d.inspectorUrl || null,
+    };
+  }
+
+  // Median of the last 5 successful build times per project.
+  function typicalTimes(list) {
+    const by = {};
+    for (const d of list) {
+      if (d.state !== 'READY' || !d.ready || !d.buildingAt) continue;
+      (by[d.project] ||= []).push(d.ready - d.buildingAt);
+    }
+    const out = {};
+    for (const [p, arr] of Object.entries(by)) {
+      const ms = arr.slice(0, 5).sort((a, b) => a - b);
+      out[p] = ms[Math.floor(ms.length / 2)];
+    }
+    return out;
+  }
+
+  // Preview builds that only sync the main branch into a feature branch ("Merge master into X branch").
+  const isSyncMerge = (d) => d.target !== 'production'
+    && /^Merge (remote-tracking )?(branch )?'?(origin\/)?(master|main)'? into\b/i.test(d.message || '');
+  // The project serving this page: its own deploys are noise on the board.
+  const isSelf = (d) => !!projects?.[d.project]?.hosts.includes(location.hostname);
+  const visible = () => all.filter((d) => !isSelf(d) && !isSyncMerge(d)).slice(0, FEED_SIZE);
+  const iconsOf = () => Object.fromEntries(Object.entries(projects || {}).filter(([, p]) => p.icon).map(([n, p]) => [n, p.icon]));
+
+  function hostsOf(p) {
+    const aliases = [
+      ...(p.targets?.production?.alias || []),
+      ...((p.alias || []).map((a) => (typeof a === 'string' ? a : a?.domain)).filter(Boolean)),
+    ];
+    return [...new Set([...aliases, `${p.name}.vercel.app`])];
+  }
+
+  // Project icons are the avatars Vercel captures from each site's favicon.
+  async function ensureProjects(token) {
+    const unknown = all.some((d) => !projects || !(d.project in projects));
+    const age = Date.now() - projectsAt;
+    if (projectsBusy || age < (unknown ? PROJECTS_RETRY : PROJECTS_TTL)) return;
+    projectsBusy = true;
     try {
-      const team = store.get('strip.team', '');
-      const { icons } = await call(`/api/icons?team=${encodeURIComponent(team)}&projects=${encodeURIComponent(todo.join(','))}`, token);
-      for (const p of todo) iconCache[p] = { url: icons[p] || null, at: Date.now() };
-      store.set('strip.icons', iconCache);
-      feed = { ...feed, icons: currentIcons() };
+      const { projects: list = [] } = await vercel('/v9/projects', { limit: 100, teamId: store.get('strip.team', '') }, token);
+      projects = Object.fromEntries(list.map((p) => [p.name, {
+        icon: p.avatar && !DEFAULT_AVATARS.has(p.avatar) ? `https://vercel.com/api/www/avatar/${p.avatar}?s=128` : null,
+        hosts: hostsOf(p),
+      }]));
+      projectsAt = Date.now();
+      store.set('strip.projects', { at: projectsAt, projects });
+      feed = { ...feed, deployments: visible(), icons: iconsOf() };
       emit();
-    } catch {} finally { iconsBusy = false; }
+    } catch {
+      projectsAt = Date.now(); // try again after PROJECTS_RETRY
+    } finally { projectsBusy = false; }
+  }
+
+  async function fetchFeed(token, teamId) {
+    let teamName = null;
+    if (teamId == null) {
+      // First connect: use the first team the token can see, else the personal account.
+      const { teams = [] } = await vercel('/v2/teams', { limit: 20 }, token);
+      teamId = teams[0]?.id || '';
+      teamName = teams[0]?.name || 'personal account';
+    }
+    const { deployments = [] } = await vercel('/v6/deployments', { limit: FETCH_SIZE, teamId }, token);
+    return { list: deployments.map(norm).sort((a, b) => b.created - a.created), teamId, teamName };
   }
 
   async function poll() {
@@ -739,15 +833,16 @@ function webApi() {
     let next = POLL_IDLE_MS;
     try {
       const team = store.get('strip.team', null);
-      const r = await call(`/api/feed${team != null ? `?team=${encodeURIComponent(team)}` : ''}`, token);
-      if (team == null) store.set('strip.team', r.teamId || '');
-      feed = { ...feed, deployments: r.deployments, typical: r.typical, error: null, needsToken: false, loaded: true };
+      const r = await fetchFeed(token, team);
+      if (team == null) store.set('strip.team', r.teamId);
+      all = r.list;
+      feed = { ...feed, deployments: visible(), typical: typicalTimes(all), icons: iconsOf(), error: null, needsToken: false, loaded: true };
       backoff = 1;
-      if (r.deployments.some((d) => ACTIVE.has(d.state))) next = POLL_ACTIVE_MS;
-      ensureIcons(r.deployments);
+      if (all.some((d) => ACTIVE.has(d.state))) next = POLL_ACTIVE_MS;
+      ensureProjects(token);
     } catch (e) {
       const bad = e.status === 401;
-      feed = { ...feed, error: bad ? 'Vercel rejected the token. Add ?setup to the URL to change it.' : navigator.onLine ? e.message : 'Offline, retrying…', needsToken: bad };
+      feed = { ...feed, error: bad ? 'Vercel rejected the token. Add ?setup to the URL to change it.' : e.message, needsToken: bad };
       if (e.status === 429) backoff = Math.min(backoff * 2, 8);
     }
     emit();
@@ -759,6 +854,7 @@ function webApi() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 
   if (params.has('setup')) setTimeout(() => setupListeners.forEach((f) => f({ startsWithWindows: false })), 0);
+  feed.icons = iconsOf();
   poll();
 
   return {
@@ -770,10 +866,10 @@ function webApi() {
       token = String(token || '').trim();
       if (!token) return { ok: false, error: 'Paste a token first.' };
       try {
-        const r = await call('/api/feed', token);
+        const r = await fetchFeed(token, null);
         store.set('strip.token', token);
-        store.set('strip.team', r.teamId || '');
-        iconCache = {}; store.del('strip.icons');
+        store.set('strip.team', r.teamId);
+        projects = null; projectsAt = 0; store.del('strip.projects');
         if (params.has('setup')) history.replaceState(null, '', location.pathname);
         poll();
         return { ok: true, team: r.teamName || 'Vercel' };
