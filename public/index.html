@@ -1,0 +1,844 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<title>Vercel Strip</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.svg">
+<meta name="theme-color" content="#000000">
+<style>
+  @font-face { font-family: Geist; src: url(https://cdn.jsdelivr.net/npm/geist@1.9.2/dist/fonts/geist-sans/Geist-Regular.woff2); font-weight: 400; }
+  @font-face { font-family: Geist; src: url(https://cdn.jsdelivr.net/npm/geist@1.9.2/dist/fonts/geist-sans/Geist-Medium.woff2); font-weight: 500; }
+  @font-face { font-family: Geist; src: url(https://cdn.jsdelivr.net/npm/geist@1.9.2/dist/fonts/geist-sans/Geist-SemiBold.woff2); font-weight: 600 700; }
+  @font-face { font-family: GeistMono; src: url(https://cdn.jsdelivr.net/npm/geist@1.9.2/dist/fonts/geist-mono/GeistMono-Regular.woff2); font-weight: 400; }
+  @font-face { font-family: GeistMono; src: url(https://cdn.jsdelivr.net/npm/geist@1.9.2/dist/fonts/geist-mono/GeistMono-Medium.woff2); font-weight: 500 700; }
+  :root {
+    --bg: #000; --card: #0d0d0d; --line: #222; --text: #ededed; --muted: #8f8f8f;
+    --ready: #45d483; --building: #f5a524; --error: #f2555a; --off: #5c5c5c;
+    --ease: cubic-bezier(.2, .8, .2, 1);
+  }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { background-color: var(--bg); background-image: var(--bg-grad, none); transition: background-color 1.2s ease; }
+  body { display: flex; align-items: center; justify-content: center; user-select: none; }
+  body.hide-cursor, body.hide-cursor * { cursor: none !important; }
+
+  /* Fixed 1920x480 canvas scaled to the real window size. */
+  #stage {
+    position: relative; width: 1920px; height: 480px; flex: none; overflow: hidden;
+    font-family: Geist, "Segoe UI", system-ui, sans-serif; color: var(--text); -webkit-font-smoothing: antialiased;
+    transform-origin: center;
+  }
+
+  /* ---------- feed ---------- */
+  #cards { position: absolute; inset: 16px; display: flex; gap: 14px; }
+
+  /* Each slot is a split-flap: a top and bottom half that flip when its card changes. */
+  .slot {
+    position: relative; flex: 1 1 0; min-width: 0; height: 100%;
+    perspective: 1800px; color: inherit; text-decoration: none;
+  }
+  .half { position: absolute; inset: 0; transform-origin: 50% 50%; backface-visibility: hidden; }
+  .half.top { clip-path: inset(0 0 50% 0); }
+  .half.bottom { clip-path: inset(50% 0 0 0); }
+  .half.flap { z-index: 2; will-change: transform, filter; }
+  .half.f2 { transform: rotateX(90deg); }
+  .card {
+    --c: var(--off);
+    position: absolute; inset: 0;
+    box-sizing: border-box; padding: 26px 26px 22px; overflow: hidden;
+    display: flex; flex-direction: column;
+    background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+  }
+  .card.blank { background: #0a0a0a; }
+  .slot { border-radius: 18px; transition: box-shadow .8s; }
+  body.light .slot { box-shadow: 0 10px 30px rgba(0,0,0,.35), 0 2px 6px rgba(0,0,0,.25); }
+  .s-READY { --c: var(--ready); }
+  .s-BUILDING, .s-INITIALIZING, .s-QUEUED { --c: var(--building); }
+  .s-ERROR { --c: var(--error); }
+  .s-BUILDING, .s-INITIALIZING, .s-QUEUED, .s-ERROR {
+    border: 2px solid var(--c); box-shadow: inset 0 0 0 4px color-mix(in srgb, var(--c) 12%, transparent);
+  }
+  .s-QUEUED .dot, .s-CANCELED .dot, .s-BLOCKED .dot { background: var(--off) !important; animation: none !important; }
+  .s-QUEUED .lbl, .s-CANCELED .lbl, .s-BLOCKED .lbl { color: var(--muted) !important; }
+  .flash { animation: flash .5s steps(2) 16; }
+  @keyframes flash { 50% { background: #4a0b0e; } }
+
+  /* Flip digits for the build timer. */
+  .digits { display: inline-flex; align-items: center; gap: 3px; }
+  .dg {
+    position: relative; display: inline-block; width: 22px; height: 32px; perspective: 300px;
+    font-family: GeistMono, monospace; font-size: 23px; font-weight: 500; color: var(--text);
+  }
+  .dg::after { content: ""; position: absolute; left: 0; right: 0; top: calc(50% - .5px); height: 1px; background: rgba(0,0,0,.8); z-index: 3; }
+  .dh {
+    position: absolute; inset: 0; display: grid; place-items: center; border-radius: 4px;
+    background: linear-gradient(#262626 0 50%, #1d1d1d 50%); transform-origin: 50% 50%; backface-visibility: hidden;
+  }
+  .dh.top { clip-path: inset(0 0 50% 0); }
+  .dh.bottom { clip-path: inset(50% 0 0 0); }
+  .dh.flap { z-index: 2; }
+  .dh.f2 { transform: rotateX(90deg); }
+  .colon { font-style: normal; font-family: GeistMono, monospace; font-size: 23px; color: var(--muted); margin: 0 1px; }
+
+  .ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head { display: flex; gap: 18px; align-items: center; }
+  .icon {
+    width: 76px; height: 76px; border-radius: 18px; flex: none; display: grid; place-items: center;
+    background: #161616; border: 1px solid #2a2a2a; overflow: hidden;
+  }
+  .icon img { width: 52px; height: 52px; object-fit: contain; }
+  .icon.full img { width: 100%; height: 100%; object-fit: cover; }
+  .icon .mono { font-weight: 600; font-size: 38px; letter-spacing: -1px; }
+  .icon .mono.two { font-size: 32px; }
+  .who { min-width: 0; flex: 1; }
+  .name { font-size: 34px; font-weight: 600; letter-spacing: -.6px; line-height: 1.1; }
+  .status { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 25px; font-weight: 500; white-space: nowrap; }
+  .dot { width: 13px; height: 13px; border-radius: 50%; flex: none; background: var(--c); }
+  .lbl { color: var(--c); }
+  .s-BUILDING .dot, .s-INITIALIZING .dot { animation: pulse 1.2s ease-in-out infinite; }
+  .status .age { color: var(--muted); font-weight: 400; }
+
+  .meta { display: flex; align-items: center; gap: 12px; margin-top: 22px; min-width: 0; }
+  .env { font-size: 17px; font-weight: 600; letter-spacing: .8px; padding: 5px 10px; border-radius: 7px; flex: none; }
+  .env.prod { background: var(--text); color: #000; }
+  .env.prev { border: 1px solid #3a3a3a; color: var(--muted); }
+  .branch { font-family: GeistMono, monospace; font-size: 21px; color: var(--muted); }
+
+  .msg { margin-top: 20px; font-size: 30px; line-height: 1.28; color: #d4d4d4;
+    display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+  .s-BUILDING .msg, .s-INITIALIZING .msg, .s-QUEUED .msg { -webkit-line-clamp: 4; }
+  .pr { font-family: GeistMono, monospace; font-size: 22px; color: var(--muted); background: #1c1c1c; border-radius: 6px; padding: 1px 8px; margin-left: 4px; white-space: nowrap; }
+
+  .foot { margin-top: auto; font-family: GeistMono, monospace; font-size: 20px; color: #5c5c5c; display: flex; gap: 14px; white-space: nowrap; overflow: hidden; }
+  .foot b { color: var(--muted); font-weight: 500; }
+  .foot .err { color: var(--error); }
+  .prog { margin-top: auto; }
+  .prog .foot { margin-top: 12px; justify-content: space-between; }
+  .bar { position: relative; height: 8px; background: #262626; border-radius: 4px; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--c); border-radius: 4px; transition: width 1s linear; }
+  .bar.indet i { position: absolute; width: 35%; animation: sweep 1.4s linear infinite; }
+  @keyframes sweep { from { left: -35%; } to { left: 100%; } }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  #empty { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 34px; color: var(--muted); }
+  #error {
+    position: absolute; right: 18px; bottom: 16px; max-width: 900px; display: none;
+    padding: 8px 16px; border-radius: 10px; background: #2a0b0c; border: 1px solid var(--error);
+    color: #ffb3b4; font-size: 20px; font-weight: 600;
+  }
+
+  /* ---------- idle clock ---------- */
+  .card.clock { align-items: center; justify-content: center; padding: 0; }
+  .card.clock .big {
+    font-size: 340px; font-weight: 600; line-height: 1; letter-spacing: -8px; color: var(--text);
+    font-variant-numeric: tabular-nums; margin-top: -6px;
+  }
+  .card.clock.ampm { gap: 6px; }
+  .card.clock .ap { font-size: 150px; font-weight: 600; line-height: 1; letter-spacing: -4px; }
+  .card.clock .date { font-size: 32px; font-weight: 500; color: var(--muted); letter-spacing: 2px; margin-top: 14px; }
+  .card.clock .cstatus { font-size: 22px; color: #6a6a6a; margin-top: 18px; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+  .card.clock .cstatus.bad { color: var(--error); }
+  .card.clock .cstatus .dot { background: currentColor; }
+  #colon {
+    position: absolute; top: 0; bottom: 0; width: 14px; z-index: 3; pointer-events: none;
+    left: calc(16px + 2 * (100% - 32px - 56px) / 5 + 14px); opacity: 0; transition: opacity .6s;
+  }
+  #colon i { position: absolute; left: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--text); animation: blink 2s steps(1) infinite; }
+  #colon i:first-child { top: calc(50% - 46px); }
+  #colon i:last-child { top: calc(50% + 34px); }
+  body.clock-mode #colon { opacity: .8; }
+  @keyframes blink { 50% { opacity: .15; } }
+  .seg { display: inline-flex; margin-left: 6px; border: 1px solid #3a3a3a; border-radius: 8px; overflow: hidden; }
+  .seg button { font: 500 16px Geist, system-ui, sans-serif; color: var(--muted); background: transparent; border: 0; padding: 4px 10px; cursor: pointer; }
+  .seg button.on { background: #ededed; color: #000; }
+  .seg.off { opacity: .35; pointer-events: none; }
+
+  /* ---------- background settings ---------- */
+  #theme {
+    position: absolute; left: 50%; bottom: 24px; transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
+    display: flex; align-items: center; gap: 28px; padding: 22px 28px; z-index: 20;
+    background: rgba(18,18,18,.92); border: 1px solid #333; border-radius: 18px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.6); backdrop-filter: blur(12px);
+    transition: opacity .2s, transform .2s;
+  }
+  #theme.open { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  #theme h2 { margin: 0; font-size: 22px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .swatches { display: flex; gap: 12px; align-items: center; }
+  .sw {
+    width: 46px; height: 46px; border-radius: 50%; border: 2px solid #3a3a3a; cursor: pointer; padding: 0;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.06);
+  }
+  .sw.on { border-color: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,.25); }
+  .sw.custom { position: relative; overflow: hidden; background: conic-gradient(#f2555a, #f5a524, #45d483, #2dd4bf, #6fb3ff, #a9b6ff, #ff8cc0, #f2555a); }
+  .sw.custom input { position: absolute; inset: -10px; width: 70px; height: 70px; opacity: 0; cursor: pointer; }
+  .toggles { display: flex; flex-direction: column; gap: 10px; }
+  .tog { display: flex; align-items: center; gap: 12px; font-size: 20px; color: var(--text); cursor: pointer; white-space: nowrap; }
+  .tog input { appearance: none; width: 44px; height: 26px; border-radius: 13px; background: #333; position: relative; cursor: pointer; margin: 0; transition: background .2s; }
+  .tog input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #ededed; transition: left .2s; }
+  .tog input:checked { background: #45d483; }
+  .tog input:checked::after { left: 21px; }
+  #themeClose { font: 600 20px Geist, system-ui, sans-serif; padding: 12px 20px; border-radius: 10px; border: 1px solid #3a3a3a; background: #1f1f1f; color: var(--text); cursor: pointer; }
+  #themeHint {
+    position: absolute; left: 50%; top: 6px; transform: translateX(-50%); padding: 3px 12px; border-radius: 999px;
+    background: rgba(0,0,0,.75); border: 1px solid #333; font-size: 15px; color: #aaa;
+    opacity: 0; transition: opacity .4s; pointer-events: none; z-index: 6;
+  }
+
+  /* ---------- setup ---------- */
+  #setup {
+    position: absolute; inset: 8px; display: none; box-sizing: border-box; padding: 40px 56px;
+    background: var(--card); border: 2px solid var(--line); border-radius: 14px;
+    flex-direction: column; justify-content: center; gap: 22px;
+  }
+  #setup h1 { margin: 0; font-size: 46px; }
+  #setup p { margin: 0; font-size: 24px; color: var(--muted); }
+  #setup .row { display: flex; align-items: center; gap: 16px; }
+  #setup input[type=password] {
+    flex: 1; font: 500 28px GeistMono, Consolas, monospace; color: var(--text);
+    background: #000; border: 2px solid #333; border-radius: 10px; padding: 14px 18px; outline: none;
+  }
+  #setup input[type=password]:focus { border-color: #888; }
+  #setup button {
+    font: 600 24px Geist, system-ui, sans-serif; padding: 16px 26px; border-radius: 10px;
+    border: 2px solid #333; background: #1a1a1a; color: var(--text); cursor: pointer;
+  }
+  #setup button.primary { background: #ededed; color: #000; border-color: #ededed; }
+  #setup button:disabled { opacity: .5; cursor: default; }
+  #setup label { font-size: 22px; color: var(--muted); display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+  #setup label input { width: 24px; height: 24px; }
+  #setupMsg { font-size: 22px; min-height: 30px; }
+  #setup .hint { font-size: 20px; color: #5c5c5c; }
+  #setupMsg.err { color: var(--error); }
+  #setupMsg.ok { color: var(--ready); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="cards"></div>
+  <div id="colon"><i></i><i></i></div>
+  <div id="empty">No deployments yet</div>
+  <div id="error" class="ell"></div>
+  <div id="themeHint">S or right-click: background</div>
+
+  <div id="theme">
+    <h2>Display</h2>
+    <div class="swatches" id="swatches"></div>
+    <div class="toggles">
+      <label class="tog"><input type="checkbox" id="optGrad"> Gradient</label>
+      <label class="tog"><input type="checkbox" id="optFollow"> Follow newest project</label>
+      <div class="tog"><label class="tog"><input type="checkbox" id="optClock"> Clock when idle</label>
+        <span class="seg" id="idleSeg"><button data-min="15">15m</button><button data-min="30">30m</button><button data-min="60">1h</button></span></div>
+    </div>
+    <button id="themeClose">Done</button>
+  </div>
+
+  <div id="setup">
+    <h1>Connect Vercel</h1>
+    <p>Create a token, paste it here. It stays in this browser and is only used to read your deployments and project domains.</p>
+    <div class="row">
+      <button id="openTokens">Get a token ↗</button>
+      <input id="token" type="password" placeholder="Paste Vercel token" spellcheck="false" autocomplete="off">
+      <button id="save" class="primary">Connect</button>
+      <button id="cancel">Cancel</button>
+    </div>
+    <div class="row">
+      <label style="display:none"><input id="startup" type="checkbox"></label>
+      <span class="hint">Double-click the strip for fullscreen. Add ?setup to the URL to change the token.</span>
+      <div id="setupMsg"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const VISIBLE = 5;
+const ACTIVE = new Set(['BUILDING', 'QUEUED', 'INITIALIZING']);
+const LABEL = { READY: 'Ready', BUILDING: 'Building', INITIALIZING: 'Starting', QUEUED: 'Queued',
+  ERROR: 'Error', CANCELED: 'Canceled', BLOCKED: 'Blocked' };
+
+const params = new URLSearchParams(location.search);
+const api = params.has('demo') || params.has('live') ? demoApi() : webApi();
+
+const stage = document.getElementById('stage');
+const cardsEl = document.getElementById('cards');
+const emptyEl = document.getElementById('empty');
+const errorEl = document.getElementById('error');
+const setupEl = document.getElementById('setup');
+let scale = 1;
+
+// ---------- scaling + cursor ----------
+function fit() {
+  scale = Math.min(innerWidth / 1920, innerHeight / 480);
+  stage.style.transform = `scale(${scale})`;
+}
+addEventListener('resize', fit); fit();
+
+let cursorTimer;
+function wakeCursor() {
+  document.body.classList.remove('hide-cursor');
+  clearTimeout(cursorTimer);
+  cursorTimer = setTimeout(() => {
+    if (setupEl.style.display !== 'flex' && !document.getElementById('theme').classList.contains('open')) document.body.classList.add('hide-cursor');
+  }, 3000);
+}
+addEventListener('mousemove', wakeCursor); wakeCursor();
+
+// ---------- formatting ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function ago(t) {
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 45) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)}m ago`;
+  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
+  return `${Math.round(s / 86400)}d ago`;
+}
+function clock(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+function duration(ms) {
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
+}
+
+// ---------- projects ----------
+// Board names + accents. Unknown projects get a cleaned-up name and a stable color.
+const PROJECTS = {
+  'malk-tv': ['Malk', '#ff8178'], 'agoure': ['Agoure', '#ff8cc0'], 'agoure-api': ['Agoure API', '#ff8cc0'],
+  'foodbrain': ['FoodBrain', '#ff8cc0'], 'jeremy-kaye-repo': ['JeremyKaye.com', '#2dd4bf'],
+  'lifehoney': ['LifeHoney', '#ffb000'], 'eidola': ['Eidola', '#d9a441'], 'checker-autogen': ['Checker AutoGen', '#c75d47'],
+  'verdantium-repo': ['Verdantium', '#7bd389'], 'gerver-md': ['GerverMD', '#6fb3ff'], 'lab-atlas-repository': ['Lab Atlas', '#a9b6ff'],
+};
+const PALETTE = ['#ff8178', '#ffb000', '#7bd389', '#2dd4bf', '#6fb3ff', '#a9b6ff', '#ff8cc0', '#d9a441'];
+function projectInfo(slug) {
+  if (PROJECTS[slug]) return { name: PROJECTS[slug][0], accent: PROJECTS[slug][1] };
+  const name = slug.replace(/-(repo|repository|app|web|site)$/, '').split(/[-_]/).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+  let h = 0; for (const ch of slug) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return { name, accent: PALETTE[h % PALETTE.length] };
+}
+function initials(name) {
+  const words = name.replace(/\.(com|tv|app|io|dev)$/i, '').match(/[A-Z][a-z]*|[a-z]+|\d+/g) || [name];
+  return words.length > 1 && /[A-Z]/.test(name[0]) && words[1][0] === words[1][0].toUpperCase()
+    ? (words[0][0] + words[1][0]).toUpperCase() : name[0].toUpperCase();
+}
+const cleanBranch = (b) => (b || '').replace(/^(claude|codex|cursor|copilot|devin)\//, '').replace(/-[0-9a-f]{6}$/, '');
+
+let icons = {};
+let typical = {};
+
+// ---------- cards ----------
+function cardHTML(d) {
+  const active = ACTIVE.has(d.state);
+  const start = d.buildingAt || d.created;
+  const info = projectInfo(d.project);
+  const icon = icons[d.project]
+    ? `<div class="icon"><img src="${esc(icons[d.project])}" alt=""></div>`
+    : (() => { const i = initials(info.name); return `<div class="icon"><span class="mono${i.length > 1 ? ' two' : ''}" style="color:${info.accent}">${esc(i)}</span></div>`; })();
+  const when = active
+    ? `<span class="digits" data-elapsed="${start}">${digitsHTML(clock(Date.now() - start))}</span>`
+    : `<span class="age">· <span data-ago="${d.created}">${ago(d.created)}</span></span>`;
+  const env = d.target === 'production' ? '<span class="env prod">PRODUCTION</span>' : '<span class="env prev">PREVIEW</span>';
+  const pr = d.pr ? `<span class="pr">#${esc(d.pr)}</span>` : '';
+  const sha = d.sha ? `<span>${esc(d.sha)}</span>` : '';
+
+  let bottom;
+  if (active) {
+    const t = d.state === 'QUEUED' ? 0 : typical[d.project];
+    bottom = t
+      ? `<div class="prog" data-start="${start}" data-typical="${t}"><div class="bar"><i style="width:${pct(start, t)}%"></i></div>
+           <div class="foot"><span class="left">${leftText(start, t)}</span><span>usually ${clock(t)}</span></div></div>`
+      : `<div class="prog"><div class="bar indet"><i></i></div><div class="foot"><span>${d.state === 'QUEUED' ? 'waiting for a builder' : 'building'}</span>${sha}</div></div>`;
+  } else if (d.state === 'READY') {
+    bottom = `<div class="foot">${d.ready && d.buildingAt ? `<span>Built in <b>${duration(d.ready - d.buildingAt)}</b></span>` : ''}${sha}</div>`;
+  } else if (d.state === 'ERROR') {
+    bottom = `<div class="foot"><span class="err">${d.ready && d.buildingAt ? `Failed after ${duration(d.ready - d.buildingAt)}` : 'Build failed'}</span>${sha}</div>`;
+  } else {
+    bottom = `<div class="foot">${sha}</div>`;
+  }
+
+  return `<div class="head">${icon}
+      <div class="who"><div class="name ell">${esc(info.name)}</div>
+        <div class="status"><span class="dot"></span><span class="lbl">${esc(LABEL[d.state] || d.state)}</span>${when}</div></div></div>
+    <div class="meta">${env}<span class="branch ell">${esc(cleanBranch(d.branch))}</span></div>
+    <div class="msg">${esc(d.message)}${pr}</div>
+    ${bottom}`;
+}
+const pct = (start, t) => Math.max(0, Math.min(97, ((Date.now() - start) / t) * 100)).toFixed(1);
+function leftText(start, t) {
+  const left = t - (Date.now() - start);
+  return left > 0 ? `<b>~${clock(left)}</b> left` : 'running long';
+}
+function fitName(el) {
+  const n = el.querySelector('.name'); if (!n) return;
+  let f = 34; n.style.fontSize = '';
+  while (n.scrollWidth > n.clientWidth && f > 24) n.style.fontSize = `${--f}px`;
+}
+
+// ---------- split-flap ----------
+const FLIP_MS = 210;            // each half of a card flip
+const WAVE_MS = 90;             // stagger between slots in a wave
+const DIGIT_MS = 110;
+const BLANK = '<div class="card blank"></div>';
+const slots = [];
+
+function layer(html, cls = '') { return `<div class="half ${cls}">${html}</div>`; }
+function fitAll(root) { root.querySelectorAll('.card').forEach(fitName); }
+
+function flipSlot(slot, newHTML, delay, after) {
+  // What's on screen right now (keeps live timers current), else the last thing we asked for.
+  const settled = slot.children.length === 1 ? slot.firstElementChild.innerHTML : null;
+  const oldHTML = settled ?? slot.dataset.html ?? BLANK;
+  slot.dataset.html = newHTML;
+  const token = (slot._flip = (slot._flip || 0) + 1);
+  setTimeout(() => {
+    if (slot._flip !== token) return;
+    slot.innerHTML = layer(newHTML, 'top') + layer(oldHTML, 'bottom') + layer(oldHTML, 'top flap f1') + layer(newHTML, 'bottom flap f2');
+    fitAll(slot);
+    const f1 = slot.querySelector('.f1'), f2 = slot.querySelector('.f2');
+    f1.animate([{ transform: 'rotateX(0deg)', filter: 'brightness(1)' }, { transform: 'rotateX(-90deg)', filter: 'brightness(.35)' }],
+      { duration: FLIP_MS, easing: 'cubic-bezier(.5,0,.9,.5)', fill: 'forwards' });
+    f2.animate([{ transform: 'rotateX(90deg)', filter: 'brightness(.35)' }, { transform: 'rotateX(0deg)', filter: 'brightness(1)' }],
+      { duration: FLIP_MS * 1.25, delay: FLIP_MS, easing: 'cubic-bezier(.2,.9,.35,1.18)', fill: 'both' })
+      .onfinish = () => {
+        if (slot._flip !== token) return;
+        slot.innerHTML = layer(newHTML);
+        fitAll(slot);
+        after?.(slot.querySelector('.card'));
+      };
+  }, delay);
+}
+
+// One entry per slot: what to show and a signature that changes only when it should flip.
+function feedItems(list) {
+  return Array.from({ length: VISIBLE }, (_, i) => {
+    const d = list[i];
+    if (!d) return { sig: 'blank', html: BLANK };
+    return {
+      sig: JSON.stringify(d) + '|' + (icons[d.project] || '').length + '|' + (typical[d.project] || 0),
+      html: `<div class="card s-${d.state}">${cardHTML(d)}</div>`,
+      id: d.id, state: d.state, href: d.inspectorUrl,
+    };
+  });
+}
+
+function renderSlots(items) {
+  while (slots.length < VISIBLE) {
+    const el = document.createElement('a');
+    el.className = 'slot';
+    el.target = '_blank';
+    el.innerHTML = layer(BLANK);
+    cardsEl.appendChild(el);
+    slots.push(el);
+  }
+  let wave = 0;
+  slots.forEach((slot, i) => {
+    const it = items[i];
+    if (slot.dataset.sig === it.sig) return;
+    const prevId = slot.dataset.id, prevState = slot.dataset.state;
+    slot.dataset.sig = it.sig;
+    slot.dataset.id = it.id || '';
+    slot.dataset.state = it.state || '';
+    slot.href = it.href || '#';
+    const turnedRed = it.id && prevId === it.id && prevState !== 'ERROR' && it.state === 'ERROR';
+    flipSlot(slot, it.html, wave++ * WAVE_MS, turnedRed ? (card) => {
+      card.classList.add('flash');
+      setTimeout(() => card.classList.remove('flash'), 8000);
+    } : null);
+  });
+}
+
+// ---------- idle clock ----------
+let feedList = [];
+let feedLoaded = false; // stays false until the first real feed arrives, so boot never flashes the clock
+let peekUntil = 0;
+const DAYS = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+
+function lastActivity(list) {
+  return list.reduce((t, d) => Math.max(t, d.ready || 0, d.created || 0), 0);
+}
+function isIdle() {
+  if (!feedLoaded || !theme.clock || Date.now() < peekUntil || setupEl.style.display === 'flex') return false;
+  if (feedList.some((d) => ACTIVE.has(d.state))) return false;
+  const quietMs = params.has('demo') ? 5e3 : theme.idleMin * 6e4;
+  return Date.now() - lastActivity(feedList) > quietMs;
+}
+function clockStatus() {
+  // Latest deploy per project: if any project's latest failed, say so in red.
+  const seen = new Set(), failing = [];
+  for (const d of feedList) {
+    if (seen.has(d.project)) continue;
+    seen.add(d.project);
+    if (d.state === 'ERROR') failing.push(projectInfo(d.project).name);
+  }
+  if (failing.length) return { sig: 'bad:' + failing.join(','), html: `<div class="cstatus bad"><span class="dot"></span>${esc(failing.join(', '))} failing</div>` };
+  const t = lastActivity(feedList);
+  return t ? { sig: 'ok', html: `<div class="cstatus">Last deploy <span data-ago="${t}">${ago(t)}</span></div>` } : { sig: 'none', html: '' };
+}
+function clockItems() {
+  const now = new Date();
+  const h12 = now.getHours() % 12 || 12;
+  const digits = String(h12).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
+  const ap = now.getHours() < 12 ? 'AM' : 'PM';
+  const date = `${DAYS[now.getDay()]} · ${MONTHS[now.getMonth()]} ${now.getDate()}`;
+  const st = clockStatus();
+  return [
+    ...[...digits].map((c) => ({ sig: 'clock:' + c, html: `<div class="card clock"><div class="big">${c}</div></div>` })),
+    { sig: `clock:${ap}|${date}|${st.sig}`, html: `<div class="card clock ampm"><div class="ap">${ap}</div><div class="date">${date}</div>${st.html}</div>` },
+  ];
+}
+function refresh() {
+  const idle = isIdle();
+  document.body.classList.toggle('clock-mode', idle);
+  renderSlots(idle ? clockItems() : feedItems(feedList));
+}
+function update(list) {
+  feedList = list;
+  refresh();
+}
+let lastMouse = null;
+function realMove(e) {
+  // Chromium sends mousemove when the page changes under a cursor that hasn't moved; ignore those.
+  const p = { x: e.screenX, y: e.screenY };
+  const moved = lastMouse && Math.hypot(p.x - lastMouse.x, p.y - lastMouse.y) > 6;
+  if (!lastMouse || moved) lastMouse = p;
+  return moved;
+}
+addEventListener('mousemove', (e) => {
+  if (!realMove(e)) return;
+  // Peek: moving the mouse over the clock shows the feed for a few seconds.
+  if (document.body.classList.contains('clock-mode') || Date.now() < peekUntil) { peekUntil = Date.now() + 10e3; refresh(); }
+});
+
+// ---------- flip digits ----------
+function digitsHTML(str) {
+  return [...str].map((c) => (c === ':' ? '<i class="colon">:</i>' : `<span class="dg" data-ch="${c}"><span class="dh">${c}</span></span>`)).join('');
+}
+function flipDigit(dg, ch) {
+  const old = dg.dataset.ch;
+  dg.dataset.ch = ch;
+  dg.innerHTML = `<span class="dh top">${ch}</span><span class="dh bottom">${old}</span><span class="dh top flap f1">${old}</span><span class="dh bottom flap f2">${ch}</span>`;
+  dg.querySelector('.f1').animate([{ transform: 'rotateX(0deg)' }, { transform: 'rotateX(-90deg)' }],
+    { duration: DIGIT_MS, easing: 'ease-in', fill: 'forwards' });
+  dg.querySelector('.f2').animate([{ transform: 'rotateX(90deg)' }, { transform: 'rotateX(0deg)' }],
+    { duration: DIGIT_MS * 1.2, delay: DIGIT_MS, easing: 'ease-out', fill: 'both' })
+    .onfinish = () => { if (dg.dataset.ch === ch) dg.innerHTML = `<span class="dh">${ch}</span>`; };
+}
+function setDigits(el, str) {
+  const tiles = el.querySelectorAll('.dg');
+  const chars = [...str].filter((c) => c !== ':');
+  if (tiles.length !== chars.length) { el.innerHTML = digitsHTML(str); return; }
+  tiles.forEach((dg, i) => { if (dg.dataset.ch !== chars[i]) flipDigit(dg, chars[i]); });
+}
+
+function tick() {
+  const now = Date.now();
+  document.querySelectorAll('[data-ago]').forEach((el) => { el.textContent = ago(Number(el.dataset.ago)); });
+  document.querySelectorAll('[data-elapsed]').forEach((el) => setDigits(el, clock(now - Number(el.dataset.elapsed))));
+  document.querySelectorAll('.prog[data-typical]').forEach((el) => {
+    const start = Number(el.dataset.start), t = Number(el.dataset.typical);
+    el.querySelector('.bar i').style.width = `${pct(start, t)}%`;
+    el.querySelector('.left').innerHTML = leftText(start, t);
+  });
+}
+setInterval(() => { tick(); if (slots.length) refresh(); }, 1000);
+
+// ---------- background ----------
+const PRESETS = [
+  ['Black', '#000000'], ['Graphite', '#1c1c1e'], ['Midnight', '#0b1324'], ['Deep teal', '#062a2a'],
+  ['Forest', '#0f2416'], ['Plum', '#24122e'], ['Oxblood', '#2a0f12'], ['Sand', '#d9cbb0'],
+];
+const themeEl = document.getElementById('theme');
+const swatchesEl = document.getElementById('swatches');
+const optGrad = document.getElementById('optGrad');
+const optFollow = document.getElementById('optFollow');
+const optClock = document.getElementById('optClock');
+const idleSeg = document.getElementById('idleSeg');
+let theme = { bg: '#000000', gradient: false, follow: false, clock: true, idleMin: 30 };
+try { theme = { ...theme, ...JSON.parse(localStorage.getItem('strip.theme') || '{}') }; } catch {}
+let newestAccent = null;
+
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function mixHex(a, b, t) { // t = share of b
+  const x = hexToRgb(a), y = hexToRgb(b);
+  return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+function luminance(hex) {
+  const [r, g, b] = hexToRgb(hex).map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+  return .2126 * r + .7152 * g + .0722 * b;
+}
+function applyTheme() {
+  // Following the newest project: a dark wash of its accent color.
+  const bg = theme.follow && newestAccent ? mixHex(newestAccent, '#000000', .78) : theme.bg;
+  const root = document.documentElement.style;
+  root.setProperty('--bg', bg);
+  root.setProperty('--bg-grad', theme.gradient
+    ? `radial-gradient(120% 140% at 50% 0%, ${mixHex(bg, '#ffffff', .08)} 0%, ${bg} 45%, ${mixHex(bg, '#000000', .45)} 100%)`
+    : 'none');
+  document.body.classList.toggle('light', luminance(bg) > .3);
+  swatchesEl.querySelectorAll('.sw[data-hex]').forEach((b) => b.classList.toggle('on', !theme.follow && b.dataset.hex === theme.bg));
+  swatchesEl.querySelector('.sw.custom').classList.toggle('on', !theme.follow && !PRESETS.some(([, h]) => h === theme.bg));
+  optGrad.checked = theme.gradient;
+  optFollow.checked = theme.follow;
+  optClock.checked = theme.clock;
+  idleSeg.classList.toggle('off', !theme.clock);
+  idleSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.min) === theme.idleMin));
+}
+function saveTheme(patch) {
+  theme = { ...theme, ...patch };
+  try { localStorage.setItem('strip.theme', JSON.stringify(theme)); } catch {}
+  applyTheme();
+  if (slots.length) refresh();
+}
+swatchesEl.innerHTML = PRESETS.map(([name, hex]) => `<button class="sw" title="${name}" data-hex="${hex}" style="background:${hex}"></button>`).join('')
+  + `<label class="sw custom" title="Custom"><input type="color" id="customColor"></label>`;
+swatchesEl.addEventListener('click', (e) => {
+  const b = e.target.closest('.sw[data-hex]');
+  if (b) saveTheme({ bg: b.dataset.hex, follow: false });
+});
+const customColor = document.getElementById('customColor');
+customColor.addEventListener('input', () => saveTheme({ bg: customColor.value, follow: false }));
+optGrad.addEventListener('change', () => saveTheme({ gradient: optGrad.checked }));
+optFollow.addEventListener('change', () => saveTheme({ follow: optFollow.checked }));
+optClock.addEventListener('change', () => saveTheme({ clock: optClock.checked }));
+idleSeg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) saveTheme({ idleMin: Number(b.dataset.min) }); });
+
+const hintEl = document.getElementById('themeHint');
+const themeOpen = () => themeEl.classList.contains('open');
+function toggleTheme(on = !themeOpen()) {
+  if (setupEl.style.display === 'flex') return;
+  themeEl.classList.toggle('open', on);
+  if (on) {
+    customColor.value = theme.bg; document.body.classList.remove('hide-cursor');
+    try { localStorage.setItem('strip.hintSeen', String(Number(localStorage.getItem('strip.hintSeen') || 0) + 1)); } catch {}
+    hintEl.style.opacity = 0;
+  }
+  else wakeCursor();
+}
+document.getElementById('themeClose').onclick = () => toggleTheme(false);
+addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
+  if (e.key === 's' || e.key === 'S') toggleTheme();
+  if (e.key === 'Escape') toggleTheme(false);
+});
+stage.addEventListener('contextmenu', (e) => { e.preventDefault(); toggleTheme(true); });
+stage.addEventListener('mousedown', (e) => { if (themeOpen() && !themeEl.contains(e.target)) toggleTheme(false); });
+// Hint at the top edge when the mouse moves, until the panel has been opened a few times.
+
+let hintTimer;
+addEventListener('mousemove', () => {
+  if (themeOpen() || setupEl.style.display === 'flex') return;
+  let seen = 0; try { seen = Number(localStorage.getItem('strip.hintSeen') || 0); } catch {}
+  if (seen >= 3) return;
+  hintEl.style.opacity = 1; clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { hintEl.style.opacity = 0; }, 2500);
+});
+applyTheme();
+
+// ---------- feed + setup wiring ----------
+function showSetup(on, { cancellable = false, startsWithWindows = true } = {}) {
+  setupEl.style.display = on ? 'flex' : 'none';
+  document.getElementById('cancel').style.display = cancellable ? '' : 'none';
+  document.getElementById('startup').checked = startsWithWindows;
+  if (on) { document.body.classList.remove('hide-cursor'); setTimeout(() => document.getElementById('token').focus(), 50); }
+}
+
+function onFeed(f) {
+  if (f.needsToken && !f.deployments.length) { showSetup(true); return; }
+  if (setupEl.dataset.manual !== '1') showSetup(false);
+  icons = f.icons || icons;
+  typical = f.typical || typical;
+  if (f.loaded) feedLoaded = true;
+  update(f.deployments || []);
+  const top = (f.deployments || [])[0];
+  const accent = top ? projectInfo(top.project).accent : null;
+  if (accent !== newestAccent) { newestAccent = accent; if (theme.follow) applyTheme(); }
+  emptyEl.style.display = f.deployments.length ? 'none' : 'flex';
+  errorEl.style.display = f.error ? 'block' : 'none';
+  errorEl.textContent = f.error ? `⚠ ${f.error}` : '';
+}
+
+document.getElementById('openTokens').onclick = () => api.openTokenPage();
+document.getElementById('cancel').onclick = () => { setupEl.dataset.manual = ''; showSetup(false); };
+document.getElementById('token').addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('save').click(); });
+document.getElementById('save').onclick = async () => {
+  const btn = document.getElementById('save'), msg = document.getElementById('setupMsg');
+  btn.disabled = true; msg.className = ''; msg.textContent = 'Checking…';
+  const r = await api.saveToken(document.getElementById('token').value, document.getElementById('startup').checked);
+  btn.disabled = false;
+  if (r.ok) {
+    msg.className = 'ok'; msg.textContent = `Connected to ${r.team}`;
+    document.getElementById('token').value = '';
+    setTimeout(() => { setupEl.dataset.manual = ''; showSetup(false); }, 900);
+  } else {
+    msg.className = 'err'; msg.textContent = r.error;
+  }
+};
+
+stage.addEventListener('dblclick', () => {
+  if (setupEl.style.display === 'flex' || themeOpen()) return;
+  if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen().catch(() => {});
+});
+
+api.onFeed(onFeed);
+api.onShowSetup((s) => { setupEl.dataset.manual = '1'; showSetup(true, { cancellable: true, startsWithWindows: s.startsWithWindows }); });
+api.getFeed().then(onFeed);
+
+// ---------- web API: polls /api on this deployment ----------
+function webApi() {
+  const POLL_ACTIVE_MS = 4000, POLL_IDLE_MS = 10000;
+  const ICON_TTL = 24 * 36e5, ICON_FAIL_TTL = 6 * 36e5;
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+    del(k) { try { localStorage.removeItem(k); } catch {} },
+  };
+  const listeners = [], setupListeners = [];
+  let feed = { deployments: [], error: null, needsToken: !store.get('strip.token', ''), icons: {}, typical: {} };
+  let timer = null, backoff = 1;
+  let iconCache = store.get('strip.icons', {});
+  let iconsBusy = false;
+  const currentIcons = () => Object.fromEntries(Object.entries(iconCache).filter(([, v]) => v.url).map(([k, v]) => [k, v.url]));
+  feed.icons = currentIcons();
+  const emit = () => listeners.forEach((f) => f(feed));
+
+  async function call(path, token) {
+    const r = await fetch(path, { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(body.error || `Error ${r.status}`); e.status = r.status; throw e; }
+    return body;
+  }
+
+  async function ensureIcons(list) {
+    if (iconsBusy) return;
+    const token = store.get('strip.token', '');
+    const now = Date.now();
+    const todo = [...new Set(list.map((d) => d.project))].filter((p) => {
+      const c = iconCache[p];
+      return !c || now - c.at > (c.url ? ICON_TTL : ICON_FAIL_TTL);
+    });
+    if (!todo.length || !token) return;
+    iconsBusy = true;
+    try {
+      const team = store.get('strip.team', '');
+      const { icons } = await call(`/api/icons?team=${encodeURIComponent(team)}&projects=${encodeURIComponent(todo.join(','))}`, token);
+      for (const p of todo) iconCache[p] = { url: icons[p] || null, at: Date.now() };
+      store.set('strip.icons', iconCache);
+      feed = { ...feed, icons: currentIcons() };
+      emit();
+    } catch {} finally { iconsBusy = false; }
+  }
+
+  async function poll() {
+    clearTimeout(timer);
+    const token = store.get('strip.token', '');
+    if (!token) { feed = { ...feed, needsToken: true }; emit(); return; }
+    let next = POLL_IDLE_MS;
+    try {
+      const team = store.get('strip.team', null);
+      const r = await call(`/api/feed${team != null ? `?team=${encodeURIComponent(team)}` : ''}`, token);
+      if (team == null) store.set('strip.team', r.teamId || '');
+      feed = { ...feed, deployments: r.deployments, typical: r.typical, error: null, needsToken: false, loaded: true };
+      backoff = 1;
+      if (r.deployments.some((d) => ACTIVE.has(d.state))) next = POLL_ACTIVE_MS;
+      ensureIcons(r.deployments);
+    } catch (e) {
+      const bad = e.status === 401;
+      feed = { ...feed, error: bad ? 'Vercel rejected the token. Add ?setup to the URL to change it.' : navigator.onLine ? e.message : 'Offline, retrying…', needsToken: bad };
+      if (e.status === 429) backoff = Math.min(backoff * 2, 8);
+    }
+    emit();
+    if (!feed.needsToken) timer = setTimeout(poll, next * backoff);
+  }
+
+  // Poll right away when the window comes back, instead of waiting out the timer.
+  addEventListener('online', poll);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+
+  if (params.has('setup')) setTimeout(() => setupListeners.forEach((f) => f({ startsWithWindows: false })), 0);
+  poll();
+
+  return {
+    getFeed: async () => feed,
+    onFeed: (f) => listeners.push(f),
+    onShowSetup: (f) => setupListeners.push(f),
+    openTokenPage: () => window.open('https://vercel.com/account/tokens', '_blank', 'noopener'),
+    saveToken: async (token) => {
+      token = String(token || '').trim();
+      if (!token) return { ok: false, error: 'Paste a token first.' };
+      try {
+        const r = await call('/api/feed', token);
+        store.set('strip.token', token);
+        store.set('strip.team', r.teamId || '');
+        iconCache = {}; store.del('strip.icons');
+        if (params.has('setup')) history.replaceState(null, '', location.pathname);
+        poll();
+        return { ok: true, team: r.teamName || 'Vercel' };
+      } catch (e) {
+        return { ok: false, error: e.status === 401 ? 'Vercel rejected that token.' : e.message };
+      }
+    },
+  };
+}
+
+// ---------- demo mode (?demo): keeps generating events so you can watch the flips ----------
+function demoApi() {
+  const m = 6e4, h = 36e5;
+  let n = 0;
+  const sha = () => Math.floor(Math.random() * 0xfffffff).toString(16).padStart(7, '0');
+  const mk = (project, state, age, target, branch, message, build = 48e3, pr = null) => {
+    const now = Date.now();
+    return { id: `d${n++}`, project, state, created: now - age, buildingAt: now - age + Math.min(age, 3e3),
+      ready: state === 'READY' || state === 'ERROR' ? now - age + 3e3 + build : null, target, branch, message, pr, sha: sha(), inspectorUrl: null };
+  };
+  const hex = 'data:image/svg+xml;base64,' + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -1.5 26 28" fill="none"><path d="M11 1 20.5 6.5v12L11 24 1.5 18.5v-12L11 1Z" stroke="#d4aa4b" stroke-width="1.6" stroke-linejoin="round"/></svg>');
+  let list = [
+    mk('malk-tv', 'READY', 19 * m, 'production', 'master', 'House stations: Doctor Who (1,835 BBC scenes, 110 h, live)', 118e3, '219'),
+    mk('lifehoney', 'READY', 40 * m, 'production', 'main', 'shop: collection grid spacing and product card hover states', 41e3),
+    mk('agoure', 'ERROR', 52 * m, null, 'feat/lifecycle-emails', 'lifecycle emails: welcome + week-one nudge templates', 34e3),
+    mk('malk-tv', 'READY', 1.4 * h, 'production', 'master', 'House stations: Queen (211 videos, 14.6 h, one 24/7 block)', 97e3, '217'),
+    mk('jeremy-kaye-repo', 'READY', 3 * h, null, 'claude/phaserunner-case-study-9c1e2a', 'work: add PhaseRunner case study and hero panel', 39e3),
+    mk('agoure-api', 'READY', 26 * h, 'production', 'main', 'api: plan endpoint returns nextShop label', 22e3),
+  ];
+  const pool = [
+    ['malk-tv', null, 'claude/flash-era-station-de1af6', 'house stations: publish Flash & Newgrounds Era'],
+    ['lifehoney', 'production', 'main', 'checkout: free shipping banner over $75'],
+    ['agoure', null, 'feat/pantry-scan', 'kitchen: scan receipts into pantry items'],
+    ['jeremy-kaye-repo', 'production', 'main', 'blog: weekly work log #12'],
+    ['malk-tv', 'production', 'master', 'player: resume where you left off', '221'],
+    ['eidola', null, 'feat/blink', 'avatar: idle blink and breathing loop'],
+  ];
+  const typical = { 'malk-tv': 8e3, lifehoney: 7e3, agoure: 6e3, 'jeremy-kaye-repo': 6e3, eidola: 7e3 };
+  const feedOf = () => ({ deployments: list.slice(0, 8), needsToken: false, error: null, icons: { lifehoney: hex }, typical, loaded: true });
+  const listeners = [];
+  const emit = () => listeners.forEach((f) => f(feedOf()));
+  let step = 0;
+  if (params.has('demo') || params.has('live')) {
+    setInterval(() => {
+      const building = list.find((d) => d.state === 'BUILDING');
+      if (building && Date.now() - building.buildingAt > (typical[building.project] || 10e3)) {
+        // Finish the build: mostly Ready, sometimes Error.
+        const fail = step % 4 === 3;
+        list = list.map((d) => (d === building ? { ...d, state: fail ? 'ERROR' : 'READY', ready: Date.now() } : d));
+      } else if (!building && Date.now() - lastActivity(list) > 15e3) {
+        const [project, target, branch, message, pr] = pool[step % pool.length];
+        list = [mk(project, 'BUILDING', 0, target, branch, message, 0, pr || null), ...list];
+      } else return;
+      step++;
+      emit();
+    }, 2500);
+  }
+  return {
+    getFeed: async () => (params.has('setup') ? { deployments: [], needsToken: true } : feedOf()),
+    onFeed: (f) => listeners.push(f),
+    onShowSetup: () => {},
+    saveToken: async () => ({ ok: false, error: 'Demo mode' }),
+    openTokenPage: () => {},
+  };
+}
+</script>
+</body>
+</html>
