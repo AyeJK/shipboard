@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src https://cdn.jsdelivr.net; img-src 'self' data: https://vercel.com; connect-src https://api.vercel.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src https://cdn.jsdelivr.net; img-src 'self' data: https://vercel.com; connect-src 'self' https://api.vercel.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
 <title>Shipboard</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
@@ -700,7 +700,11 @@ function webApi() {
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
     del(k) { try { localStorage.removeItem(k); } catch {} },
   };
-  store.del('strip.icons'); // favicons scraped by the old server routes
+  // Favicons scraped by this deployment's api/icons route. Only a copy deployed on Vercel has
+  // that route; everywhere else the board uses Vercel's project avatars.
+  const ICON_TTL = 24 * 36e5, ICON_FAIL_TTL = 6 * 36e5;
+  let siteIcons = store.get('strip.icons', {});
+  let siteIconsBusy = false, siteIconsOff = location.protocol === 'file:';
 
   const listeners = [], setupListeners = [];
   let feed = { deployments: [], error: null, needsToken: !store.get('strip.token', ''), icons: {}, typical: {} };
@@ -783,7 +787,38 @@ function webApi() {
   // The project serving this page: its own deploys are noise on the board.
   const isSelf = (d) => !!projects?.[d.project]?.hosts.includes(location.hostname);
   const visible = () => all.filter((d) => !isSelf(d) && !isSyncMerge(d)).slice(0, FEED_SIZE);
-  const iconsOf = () => Object.fromEntries(Object.entries(projects || {}).filter(([, p]) => p.icon).map(([n, p]) => [n, p.icon]));
+  // A site's own favicon wins; Vercel's avatar fills in where there isn't one.
+  function iconsOf() {
+    const out = {};
+    for (const [n, p] of Object.entries(projects || {})) if (p.icon) out[n] = p.icon;
+    for (const [n, c] of Object.entries(siteIcons)) if (c.url) out[n] = c.url;
+    return out;
+  }
+
+  async function ensureSiteIcons(token) {
+    if (siteIconsOff || siteIconsBusy) return;
+    const now = Date.now();
+    const todo = [...new Set(all.map((d) => d.project))].filter((p) => {
+      const c = siteIcons[p];
+      return !c || now - c.at > (c.url ? ICON_TTL : ICON_FAIL_TTL);
+    });
+    if (!todo.length) return;
+    siteIconsBusy = true;
+    try {
+      const team = store.get('strip.team', '');
+      const r = await fetch(`api/icons?team=${encodeURIComponent(team)}&projects=${encodeURIComponent(todo.join(','))}`,
+        { headers: { Authorization: `Bearer ${token}` }, cache: 'no-store' });
+      if (r.status === 404) { siteIconsOff = true; return; }
+      if (!r.ok) return;
+      const { icons = {} } = await r.json();
+      for (const p of todo) siteIcons[p] = { url: icons[p] || null, at: Date.now() };
+      store.set('strip.icons', siteIcons);
+      feed = { ...feed, icons: iconsOf() };
+      emit();
+    } catch {
+      siteIconsOff = true; // no route here (static host)
+    } finally { siteIconsBusy = false; }
+  }
 
   function hostsOf(p) {
     const aliases = [
@@ -840,6 +875,7 @@ function webApi() {
       backoff = 1;
       if (all.some((d) => ACTIVE.has(d.state))) next = POLL_ACTIVE_MS;
       ensureProjects(token);
+      ensureSiteIcons(token);
     } catch (e) {
       const bad = e.status === 401;
       feed = { ...feed, error: bad ? 'Vercel rejected the token. Add ?setup to the URL to change it.' : e.message, needsToken: bad };
@@ -870,6 +906,7 @@ function webApi() {
         store.set('strip.token', token);
         store.set('strip.team', r.teamId);
         projects = null; projectsAt = 0; store.del('strip.projects');
+        siteIcons = {}; store.del('strip.icons');
         if (params.has('setup')) history.replaceState(null, '', location.pathname);
         poll();
         return { ok: true, team: r.teamName || 'Vercel' };
