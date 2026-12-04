@@ -710,8 +710,7 @@ function webApi() {
   let feed = { deployments: [], error: null, needsToken: !store.get('strip.token', ''), icons: {}, typical: {} };
   let timer = null, backoff = 1;
   let all = [];
-  // Project name -> { icon, hosts }. Cached so icons show right away on reload.
-  // Project id -> { name, icon, hosts }. Keyed by id because a deployment keeps the project
+  // Project id -> { name, icon }, cached so icons show right away on reload. Keyed by id because a deployment keeps the project
   // name it was made under, so a renamed project's old deploys carry the old name.
   let { at: projectsAt = 0, projects = null } = store.get('strip.projectsById', {});
   store.del('strip.projects'); // older cache, keyed by name
@@ -788,14 +787,12 @@ function webApi() {
   // Preview builds that only sync the main branch into a feature branch ("Merge master into X branch").
   const isSyncMerge = (d) => d.target !== 'production'
     && /^Merge (remote-tracking )?(branch )?'?(origin\/)?(master|main)'? into\b/i.test(d.message || '');
-  // The project serving this page: its own deploys are noise on the board.
-  const isSelf = (d) => !!projects?.[d.projectId]?.hosts.includes(location.hostname);
   // Deployments under each project's current name.
   const named = () => all.map((d) => {
     const name = projects?.[d.projectId]?.name;
     return name && name !== d.project ? { ...d, project: name } : d;
   });
-  const visible = () => named().filter((d) => !isSelf(d) && !isSyncMerge(d)).slice(0, FEED_SIZE);
+  const visible = () => named().filter((d) => !isSyncMerge(d)).slice(0, FEED_SIZE);
   // A site's own favicon wins; Vercel's avatar fills in where there isn't one.
   function iconsOf() {
     const out = {};
@@ -829,14 +826,6 @@ function webApi() {
     } finally { siteIconsBusy = false; }
   }
 
-  function hostsOf(p) {
-    const aliases = [
-      ...(p.targets?.production?.alias || []),
-      ...((p.alias || []).map((a) => (typeof a === 'string' ? a : a?.domain)).filter(Boolean)),
-    ];
-    return [...new Set([...aliases, `${p.name}.vercel.app`])];
-  }
-
   // Project icons are the avatars Vercel captures from each site's favicon.
   async function ensureProjects(token) {
     const unknown = all.some((d) => !projects || (d.projectId && !(d.projectId in projects)));
@@ -848,7 +837,6 @@ function webApi() {
       projects = Object.fromEntries(list.map((p) => [p.id, {
         name: p.name,
         icon: p.avatar && !DEFAULT_AVATARS.has(p.avatar) ? `https://vercel.com/api/www/avatar/${p.avatar}?s=128` : null,
-        hosts: hostsOf(p),
       }]));
       projectsAt = Date.now();
       store.set('strip.projectsById', { at: projectsAt, projects });
