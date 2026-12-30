@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src https://cdn.jsdelivr.net; img-src 'self' data: https:; connect-src 'self' https://api.vercel.com; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; font-src https://cdn.jsdelivr.net; img-src 'self' data: https:; connect-src 'self' https://api.vercel.com http://127.0.0.1:47655; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
 <title>Shipboard</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
@@ -131,6 +131,15 @@
     color: #ffb3b4; font-size: 20px; font-weight: 600;
   }
 
+  /* ---------- message from this PC ---------- */
+  #note {
+    position: absolute; inset: 16px; display: none; align-items: center; justify-content: center; box-sizing: border-box;
+    padding: 30px 60px; background: var(--card); border: 2px solid var(--line); border-radius: 14px; z-index: 4;
+    font-weight: 600; line-height: 1.1; letter-spacing: -.02em; text-align: center; color: var(--text); overflow-wrap: anywhere;
+  }
+  #note.on { display: flex; animation: noteIn .35s ease-out; }
+  @keyframes noteIn { from { opacity: 0; transform: translateY(12px); } }
+
   /* ---------- idle clock ---------- */
   .card.clock { align-items: center; justify-content: center; padding: 0; }
   .card.clock .big {
@@ -249,6 +258,7 @@
   <div id="colon"><i></i><i></i></div>
   <div id="empty">No deployments yet</div>
   <div id="error" class="ell"></div>
+  <div id="note"></div>
   <div id="themeHint">S or right-click: settings</div>
 
   <div id="theme">
@@ -266,6 +276,7 @@
         <div class="tog"><label class="tog"><input type="checkbox" id="optClock"> Clock when idle</label>
           <span class="seg" id="idleSeg"><button data-min="15">15m</button><button data-min="30">30m</button><button data-min="60">1h</button></span></div>
         <label class="tog"><input type="checkbox" id="opt24"> 24-hour clock</label>
+        <label class="tog"><input type="checkbox" id="optLocal"> Take commands from this PC</label>
       </div>
     </div>
     <div class="pane" data-pane="projects"><div id="projList"></div></div>
@@ -553,6 +564,9 @@ function lastActivity(list) {
   return list.reduce((t, d) => Math.max(t, d.ready || 0, d.created || 0), 0);
 }
 function isIdle() {
+  const asked = localCommand().show;
+  if (setupEl.style.display !== 'flex' && Date.now() >= peekUntil && asked === 'clock') return true;
+  if (asked === 'deploys') return false;
   if (!feedLoaded || !theme.clock || Date.now() < peekUntil || setupEl.style.display === 'flex') return false;
   if (feedList.some((d) => ACTIVE.has(d.state))) return false;
   const quietMs = params.has('demo') ? 5e3 : theme.idleMin * 6e4;
@@ -594,6 +608,7 @@ function clockRow() {
   return Math.max(0, Math.floor((ROWS - Math.ceil(tiles / COLS)) / 2));
 }
 function refresh() {
+  showNote();
   const idle = isIdle();
   document.body.classList.toggle('clock-mode', idle);
   renderSlots(idle ? clockItems() : feedItems(feedList));
@@ -613,8 +628,53 @@ function realMove(e) {
 addEventListener('mousemove', (e) => {
   if (!realMove(e)) return;
   // Peek: moving the mouse over the clock shows the feed for a few seconds.
-  if (document.body.classList.contains('clock-mode') || Date.now() < peekUntil) { peekUntil = Date.now() + 10e3; refresh(); }
+  if (document.body.classList.contains('clock-mode') || noteEl.classList.contains('on') || Date.now() < peekUntil) { peekUntil = Date.now() + 10e3; refresh(); }
 });
+
+// ---------- commands from this PC ----------
+// Off unless turned on in Settings. A program on this computer can then say what to show: the clock,
+// the deploys or a short message. The board only listens (server-sent events) and sends nothing: no
+// token, no project names.
+const LOCAL_URL = 'http://127.0.0.1:47655/screen';
+const AUTO = { show: 'auto', text: '', until: 0 };
+const noteEl = document.getElementById('note');
+let localSource = null, localNow = AUTO;
+function localCommand() { return localNow.until > Date.now() ? localNow : AUTO; }
+function listenLocal() {
+  if (!theme.local) { localSource?.close(); localSource = null; localNow = AUTO; refresh(); return; }
+  if (localSource) return;
+  localSource = new EventSource(LOCAL_URL);
+  localSource.onmessage = (e) => {
+    let c; try { c = JSON.parse(e.data); } catch { return; }
+    if (!c || !['auto', 'clock', 'deploys', 'message'].includes(c.show)) return;
+    localNow = { show: c.show, text: String(c.text || '').slice(0, 120), until: Number(c.until) || 0 };
+    peekUntil = 0;
+    refresh();
+  };
+  // The browser reconnects by itself unless it was turned away; then try again now and then.
+  localSource.onerror = () => {
+    if (localSource?.readyState !== EventSource.CLOSED) return;
+    localSource = null;
+    setTimeout(listenLocal, 30e3);
+  };
+}
+function showNote() {
+  const c = localCommand();
+  const on = c.show === 'message' && !!c.text && setupEl.style.display !== 'flex' && Date.now() >= peekUntil;
+  if (on && noteEl.textContent !== c.text) {
+    noteEl.textContent = c.text;
+    noteEl.classList.remove('on'); void noteEl.offsetWidth;   // play the entrance again
+  }
+  noteEl.classList.toggle('on', on);
+  if (!on) { noteEl.dataset.fit = ''; return; }
+  const fit = `${c.text}|${noteEl.clientWidth}x${noteEl.clientHeight}`;
+  if (noteEl.dataset.fit === fit) return;
+  noteEl.dataset.fit = fit;
+  for (let size = 200; size >= 24; size -= 8) {
+    noteEl.style.fontSize = `${size}px`;
+    if (noteEl.scrollHeight <= noteEl.clientHeight && noteEl.scrollWidth <= noteEl.clientWidth) break;
+  }
+}
 
 // ---------- flip digits ----------
 function digitsHTML(str) {
@@ -661,7 +721,8 @@ const optFollow = document.getElementById('optFollow');
 const optClock = document.getElementById('optClock');
 const idleSeg = document.getElementById('idleSeg');
 const opt24 = document.getElementById('opt24');
-let theme = { bg: '#000000', gradient: false, follow: false, clock: true, idleMin: 30, h24: null };
+const optLocal = document.getElementById('optLocal');
+let theme = { bg: '#000000', gradient: false, follow: false, clock: true, idleMin: 30, h24: null, local: false };
 try { theme = { ...theme, ...JSON.parse(localStorage.getItem('strip.theme') || '{}') }; } catch {}
 let newestAccent = null;
 
@@ -692,6 +753,7 @@ function applyTheme() {
   optFollow.checked = theme.follow;
   optClock.checked = theme.clock;
   opt24.checked = use24h();
+  optLocal.checked = theme.local;
   idleSeg.classList.toggle('off', !theme.clock);
   idleSeg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.min) === theme.idleMin));
 }
@@ -713,6 +775,7 @@ optGrad.addEventListener('change', () => saveTheme({ gradient: optGrad.checked }
 optFollow.addEventListener('change', () => saveTheme({ follow: optFollow.checked }));
 optClock.addEventListener('change', () => saveTheme({ clock: optClock.checked }));
 opt24.addEventListener('change', () => saveTheme({ h24: opt24.checked }));
+optLocal.addEventListener('change', () => { saveTheme({ local: optLocal.checked }); listenLocal(); });
 idleSeg.addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) saveTheme({ idleMin: Number(b.dataset.min) }); });
 
 const hintEl = document.getElementById('themeHint');
@@ -876,6 +939,7 @@ api.onShowSetup(() => { setupEl.dataset.manual = '1'; showSetup(true, { cancella
 api.getFeed().then(onFeed);
 addEventListener('resize', layout);
 layout();
+listenLocal();
 
 // ---------- web API: polls Vercel's API straight from this browser ----------
 // The token lives in this browser's localStorage and is only ever sent to api.vercel.com.

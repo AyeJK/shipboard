@@ -59,6 +59,16 @@ The token is saved in your browser's local storage. It is sent to `api.vercel.co
 
 Settings are saved in the browser, so each screen can have its own.
 
+### Commands from your PC
+
+**Take commands from this PC** (Settings → Display, off by default) lets a program on the same computer choose what the board shows: the clock, the deploys or a short message. The board connects to `http://127.0.0.1:47655/screen` and listens for [server-sent events](https://developer.mozilla.org/docs/Web/API/Server-sent_events) like these:
+
+```json
+{ "show": "message", "text": "Dinner at 7", "until": 1767225600000 }
+```
+
+`show` is `clock`, `deploys`, `message` or `auto`, and `until` is when to go back to normal, in milliseconds. The board only listens. It never sends your token or anything about your projects. Chrome and Edge ask once for permission to connect to apps on this device. You need to bring your own program: it should answer with `Access-Control-Allow-Origin` set to your board's address.
+
 ### URL options
 
 | | |
